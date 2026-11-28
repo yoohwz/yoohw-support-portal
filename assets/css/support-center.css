@@ -4,23 +4,23 @@
 }
 
 .yoohw-support-body {
-	--yoohw-bg: #f6f7f9;
-	--yoohw-surface: #ffffff;
+	--yoohw-bg: #f3f7f5;
+	--yoohw-surface: #fdfefd;
 	--yoohw-surface-muted: #f8fafc;
 	--yoohw-customer-surface: #fffdf4;
 	--yoohw-customer-border: #fde68a;
-	--yoohw-border: #d9dee7;
+	--yoohw-border: #d4d9dc;
 	--yoohw-text: #18212f;
-	--yoohw-muted: #647084;
-	--yoohw-primary: #2563eb;
+	--yoohw-muted: #5f6a7d;
+	--yoohw-primary: #225c56;
 	--yoohw-primary-text: #fff;
 	--yoohw-primary-hover-text: #fff;
-	--yoohw-primary-link: #1d4ed8;
-	--yoohw-primary-strong: #1d4ed8;
-	--yoohw-primary-soft: #eef2ff;
-	--yoohw-primary-faint: #f8fbff;
-	--yoohw-primary-border: #bfdbfe;
-	--yoohw-primary-shadow: rgba(37, 99, 235, 0.16);
+	--yoohw-primary-link: #1d4d48;
+	--yoohw-primary-strong: #1d4d48;
+	--yoohw-primary-soft: #e9efee;
+	--yoohw-primary-faint: #f6f8f8;
+	--yoohw-primary-border: #abc1bf;
+	--yoohw-primary-shadow: rgba(34, 92, 86, 0.16);
 	--yoohw-font-content: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 	--yoohw-font-heading: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 	margin: 0;
@@ -65,23 +65,23 @@
 }
 
 .yoohw-support {
-	--yoohw-bg: #f6f7f9;
-	--yoohw-surface: #ffffff;
+	--yoohw-bg: #f3f7f5;
+	--yoohw-surface: #fdfefd;
 	--yoohw-surface-muted: #f8fafc;
 	--yoohw-customer-surface: #fffdf4;
 	--yoohw-customer-border: #fde68a;
-	--yoohw-border: #d9dee7;
+	--yoohw-border: #d4d9dc;
 	--yoohw-text: #18212f;
-	--yoohw-muted: #647084;
-	--yoohw-primary: #2563eb;
+	--yoohw-muted: #5f6a7d;
+	--yoohw-primary: #225c56;
 	--yoohw-primary-text: #fff;
 	--yoohw-primary-hover-text: #fff;
-	--yoohw-primary-link: #1d4ed8;
-	--yoohw-primary-strong: #1d4ed8;
-	--yoohw-primary-soft: #eef2ff;
-	--yoohw-primary-faint: #f8fbff;
-	--yoohw-primary-border: #bfdbfe;
-	--yoohw-primary-shadow: rgba(37, 99, 235, 0.16);
+	--yoohw-primary-link: #1d4d48;
+	--yoohw-primary-strong: #1d4d48;
+	--yoohw-primary-soft: #e9efee;
+	--yoohw-primary-faint: #f6f8f8;
+	--yoohw-primary-border: #abc1bf;
+	--yoohw-primary-shadow: rgba(34, 92, 86, 0.16);
 	--yoohw-success: #15803d;
 	--yoohw-success-bg: #dcfce7;
 	--yoohw-danger: #b42318;

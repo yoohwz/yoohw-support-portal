@@ -84,8 +84,8 @@ class YoOhw_Support_Settings {
 			'dedicated_portal_mode'      => self::STORAGE_WORDPRESS,
 			'enable_page_ui'             => '1',
 			'show_footer_credit'         => '0',
-			'ui_primary_color'           => '#2563eb',
-			'ui_background_color'        => '#f6f7f9',
+			'ui_primary_color'           => '#225c56',
+			'ui_background_color'        => '#f3f7f5',
 			'ui_heading_font'            => 'Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
 			'ui_content_font'            => 'Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
 			'reply_support_badge_label'  => 'Support',
@@ -578,7 +578,8 @@ class YoOhw_Support_Settings {
 
 		foreach ( self::ui_color_fields() as $key => $field ) {
 			$default = $defaults[ $key ] ?? '';
-			$color   = isset( $value[ $key ] ) ? sanitize_hex_color( wp_unslash( (string) $value[ $key ] ) ) : '';
+			$raw     = $value[ $key ] ?? $current[ $key ];
+			$color   = is_string( $raw ) ? sanitize_hex_color( wp_unslash( $raw ) ) : '';
 
 			$clean[ $key ] = $color ?: $default;
 		}
