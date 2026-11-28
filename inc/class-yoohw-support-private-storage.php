@@ -124,35 +124,58 @@ final class YoOhw_Support_Private_Storage {
 	}
 
 	/** Include every core-generated member of an attachment family; never coerce traversal to basename. */
-	private static function family( int $id ): array {
-		$file = get_attached_file( $id, true );
+	private static function family( int $id, ?string $file = null, bool $include_companions = true ): array {
+		$file = $file ?? get_attached_file( $id, true );
 		if ( ! $file || ! path_is_absolute( $file ) ) {
 			throw new RuntimeException( 'Attachment file path is unavailable.' );
 		}
-		$metadata = wp_get_attachment_metadata( $id );
+		$metadata = wp_get_attachment_metadata( $id, true );
 		$names = [ basename( $file ) ];
 		foreach ( (array) ( $metadata['sizes'] ?? [] ) as $size ) { $names[] = $size['file'] ?? ''; }
-		foreach ( [ 'original_image', 'thumb' ] as $key ) {
+		$keys = [ 'original_image', 'thumb' ];
+		if ( $include_companions ) {
+			$keys = array_merge( $keys, [ 'source_image', 'animated_video', 'animated_video_poster' ] );
+		}
+		foreach ( $keys as $key ) {
 			if ( ! empty( $metadata[ $key ] ) ) { $names[] = $metadata[ $key ]; }
 		}
 		$backups = get_post_meta( $id, '_wp_attachment_backup_sizes', true );
 		foreach ( is_array( $backups ) ? $backups : [] as $size ) { $names[] = $size['file'] ?? ''; }
 		$files = [];
-		foreach ( array_unique( $names ) as $name ) {
-			if ( ! is_string( $name ) || ! $name || basename( $name ) !== $name || false !== strpos( $name, '\\' ) || in_array( $name, [ '.', '..' ], true ) ) {
+		foreach ( $names as $name ) {
+			if ( ! is_string( $name ) || ! $name || basename( $name ) !== $name || false !== strpos( $name, '\\' ) || false !== strpos( $name, "\0" ) || in_array( $name, [ '.', '..' ], true ) ) {
 				throw new RuntimeException( 'Unsafe attachment variant name.' );
 			}
-			$files[] = dirname( $file ) . '/' . $name;
+			$files[ $name ] = dirname( $file ) . '/' . $name;
 		}
-		return $files;
+		return array_values( $files );
+	}
+
+	/** A retired source may be absent, but its directory must still be canonical. */
+	private static function has_public_source( string $source, string $source_root ): bool {
+		if ( ! self::within( $source, $source_root ) || realpath( dirname( $source ) ) !== dirname( $source ) || is_link( $source ) ) {
+			throw new RuntimeException( 'A legacy source path is unsafe; no further files were retired.' );
+		}
+		if ( ! file_exists( $source ) ) {
+			return false;
+		}
+		if ( ! is_file( $source ) || realpath( $source ) !== $source ) {
+			throw new RuntimeException( 'A legacy source is not a regular file.' );
+		}
+		return true;
 	}
 
 	private static function assert_exclusive( int $id, string $source ): void {
 		global $wpdb;
 		$others = $wpdb->get_col( $wpdb->prepare( "SELECT DISTINCT post_id FROM {$wpdb->postmeta} WHERE post_id <> %d AND meta_key IN ('_wp_attached_file','_wp_attachment_metadata','_wp_attachment_backup_sizes') AND meta_value LIKE %s", $id, '%' . $wpdb->esc_like( basename( $source ) ) . '%' ) );
 		foreach ( $others as $other ) {
-			if ( 'attachment' === get_post_type( $other ) && in_array( $source, self::family( (int) $other ), true ) ) {
-				throw new RuntimeException( 'A file is shared with another media attachment; resolve ownership before relocation.' );
+			if ( 'attachment' !== get_post_type( $other ) ) {
+				continue;
+			}
+			foreach ( self::family( (int) $other ) as $member ) {
+				if ( $member === $source || realpath( $member ) === $source ) {
+					throw new RuntimeException( 'A file is shared with another media attachment; resolve ownership before relocation.' );
+				}
 			}
 		}
 	}
@@ -161,7 +184,7 @@ final class YoOhw_Support_Private_Storage {
 		if ( is_link( $target ) || ( file_exists( $target ) && ( ! is_file( $target ) || hash_file( 'sha256', $target ) !== $hash ) ) ) {
 			throw new RuntimeException( 'Destination conflict; original files and recovery copies are retained.' );
 		}
-		if ( ! file_exists( $target ) && ( ! copy( $source, $target ) || ! chmod( $target, 0600 ) ) ) {
+		if ( ( ! file_exists( $target ) && ! copy( $source, $target ) ) || ! chmod( $target, 0600 ) ) {
 			throw new RuntimeException( 'Private file copy failed; retry after fixing filesystem permissions.' );
 		}
 		if ( hash_file( 'sha256', $target ) !== $hash ) { throw new RuntimeException( 'Private file hash verification failed.' ); }
@@ -186,55 +209,85 @@ final class YoOhw_Support_Private_Storage {
 		}
 		try {
 			$journal = get_post_meta( $id, self::JOURNAL, true );
-			if ( ! $journal ) {
+			$resuming = (bool) $journal;
+			if ( ! $resuming ) {
 				$file = get_attached_file( $id, true );
-				if ( self::within( $file, $root ) ) {
+				if ( $file && self::within( $file, $root ) ) {
 					foreach ( self::family( $id ) as $member ) {
-						if ( is_link( $member ) || realpath( $member ) !== $member || ! is_readable( $member ) ) { throw new RuntimeException( 'Private attachment family is incomplete or unsafe.' ); }
+						if ( is_link( $member ) || realpath( $member ) !== $member || ! is_file( $member ) || ! is_readable( $member ) ) { throw new RuntimeException( 'Private attachment family is incomplete or unsafe.' ); }
 					}
 					return 'already-private';
 				}
-				$uploads = wp_get_upload_dir();
-				$source_root = realpath( $uploads['basedir'] );
-				$journal = [ 'backup_sizes' => get_post_meta( $id, '_wp_attachment_backup_sizes', true ), 'attached_file' => get_post_meta( $id, '_wp_attached_file', true ), 'metadata' => wp_get_attachment_metadata( $id ), 'files' => [] ];
-				foreach ( self::family( $id ) as $source ) {
-					if ( ! $source_root || is_link( $source ) || ! is_file( $source ) || realpath( $source ) !== $source || ! self::within( $source, $source_root ) ) {
-						throw new RuntimeException( 'A legacy file is missing, symlinked or outside public uploads; no files were retired.' );
-					}
-					$journal['files'][] = [ 'source' => $source, 'hash' => hash_file( 'sha256', $source ) ];
-				}
-				update_post_meta( $id, self::JOURNAL, $journal );
-				if ( get_post_meta( $id, self::JOURNAL, true ) !== $journal ) { throw new RuntimeException( 'Could not persist recovery journal.' ); }
+				$journal = [ 'backup_sizes' => get_post_meta( $id, '_wp_attachment_backup_sizes', true ), 'attached_file' => get_post_meta( $id, '_wp_attached_file', true ), 'metadata' => wp_get_attachment_metadata( $id, true ), 'files' => [] ];
 			}
-			$target = $directory . '/files/' . basename( $journal['files'][0]['source'] );
+
+			$uploads = wp_get_upload_dir();
+			$source_root = realpath( $uploads['basedir'] );
+			$original = $journal['attached_file'] ?? '';
+			if ( ! $source_root || ! is_string( $original ) || '' === $original || ! is_array( $journal['files'] ?? null ) || ! array_key_exists( 'metadata', $journal ) || ! array_key_exists( 'backup_sizes', $journal ) ) {
+				throw new RuntimeException( 'The original attachment path or recovery journal is unavailable.' );
+			}
+			$original = path_is_absolute( $original ) ? $original : $uploads['basedir'] . '/' . $original;
+			$target = $directory . '/files/' . basename( $original );
 			$expected_metadata = $journal['metadata'];
 			if ( is_array( $expected_metadata ) ) { $expected_metadata['file'] = $target; }
 			$current_file = get_post_meta( $id, '_wp_attached_file', true );
-			$current_metadata = wp_get_attachment_metadata( $id );
+			$current_metadata = wp_get_attachment_metadata( $id, true );
 			if ( ! in_array( $current_file, [ $journal['attached_file'], $target ], true ) || ( $current_metadata !== $journal['metadata'] && $current_metadata !== $expected_metadata ) || get_post_meta( $id, '_wp_attachment_backup_sizes', true ) !== $journal['backup_sizes'] ) {
 				throw new RuntimeException( 'Attachment metadata changed after staging; resolve the conflict before continuing.' );
 			}
-			foreach ( $journal['files'] as $entry ) { self::assert_exclusive( $id, $entry['source'] ); }
+			$family = self::family( $id, $original );
+			$recorded = [];
+			foreach ( $journal['files'] as $entry ) {
+				$source = $entry['source'] ?? null;
+				$hash = $entry['hash'] ?? null;
+				if ( ! in_array( $source, $family, true ) || isset( $recorded[ $source ] ) || ! is_string( $hash ) || ! preg_match( '/\A[a-f0-9]{64}\z/', $hash ) ) {
+					throw new RuntimeException( 'The recovery journal does not match the attachment family.' );
+				}
+				$recorded[ $source ] = true;
+			}
+			if ( $resuming && array_diff( self::family( $id, $original, false ), array_keys( $recorded ) ) ) {
+				throw new RuntimeException( 'The recovery journal is missing an original file record.' );
+			}
+			foreach ( $family as $source ) {
+				$exists = self::has_public_source( $source, $source_root );
+				self::assert_exclusive( $id, $source );
+				if ( isset( $recorded[ $source ] ) ) {
+					continue;
+				}
+				// Older journals can omit companions, even after the main file moved.
+				$hash = $exists ? hash_file( 'sha256', $source ) : false;
+				if ( false === $hash ) {
+					throw new RuntimeException( 'A missing or unreadable legacy file could not be added to the recovery journal.' );
+				}
+				$journal['files'][] = [ 'source' => $source, 'hash' => $hash ];
+			}
+			if ( count( $recorded ) !== count( $family ) ) {
+				update_post_meta( $id, self::JOURNAL, $journal );
+				if ( get_post_meta( $id, self::JOURNAL, true ) !== $journal ) { throw new RuntimeException( 'Could not persist recovery journal.' ); }
+			}
 			foreach ( [ 'backup', 'files' ] as $folder ) {
 				$path = $directory . '/' . $folder;
 				if ( ! wp_mkdir_p( $path ) || realpath( $path ) !== $path ) { throw new RuntimeException( 'Unsafe recovery directory.' ); }
 			}
 			foreach ( $journal['files'] as $entry ) {
 				$backup = $directory . '/backup/' . basename( $entry['source'] );
-				if ( file_exists( $entry['source'] ) && ( is_link( $entry['source'] ) || hash_file( 'sha256', $entry['source'] ) !== $entry['hash'] ) ) { throw new RuntimeException( 'Legacy source changed; no further files were retired.' ); }
-				self::verified_copy( file_exists( $entry['source'] ) ? $entry['source'] : $backup, $backup, $entry['hash'] );
+				$exists = self::has_public_source( $entry['source'], $source_root );
+				if ( $exists && hash_file( 'sha256', $entry['source'] ) !== $entry['hash'] ) { throw new RuntimeException( 'Legacy source changed; no further files were retired.' ); }
+				self::verified_copy( $exists ? $entry['source'] : $backup, $backup, $entry['hash'] );
 				self::verified_copy( $backup, $directory . '/files/' . basename( $entry['source'] ), $entry['hash'] );
 			}
 			if ( $stage_only ) { return 'staged-not-secured'; }
-			$target = $directory . '/files/' . basename( $journal['files'][0]['source'] );
 			update_post_meta( $id, '_wp_attached_file', $target );
 			$metadata = $journal['metadata'];
 			if ( is_array( $metadata ) ) { $metadata['file'] = $target; update_post_meta( $id, '_wp_attachment_metadata', $metadata ); }
-			if ( get_attached_file( $id, true ) !== $target || ( is_array( $metadata ) && wp_get_attachment_metadata( $id ) !== $metadata ) ) { throw new RuntimeException( 'Metadata update failed; recovery copies and original files are retained.' ); }
+			if ( get_attached_file( $id, true ) !== $target || ( is_array( $metadata ) && wp_get_attachment_metadata( $id, true ) !== $metadata ) ) { throw new RuntimeException( 'Metadata update failed; recovery copies and original files are retained.' ); }
 			foreach ( $journal['files'] as $entry ) {
-				if ( file_exists( $entry['source'] ) && ! unlink( $entry['source'] ) ) { throw new RuntimeException( 'Public copy could not be retired; relocation remains incomplete. Retry and keep server deny protection in place.' ); }
-				clearstatcache( true, $entry['source'] );
-				if ( file_exists( $entry['source'] ) ) { throw new RuntimeException( 'A public copy remains; relocation is incomplete.' ); }
+				$source = $entry['source'];
+				clearstatcache( true, $source );
+				if ( self::has_public_source( $source, $source_root ) && ( hash_file( 'sha256', $source ) !== $entry['hash'] || ! unlink( $source ) ) ) { throw new RuntimeException( 'Public copy changed or could not be retired; relocation remains incomplete. Retry and keep server deny protection in place.' ); }
+				clearstatcache( true, $source );
+				if ( self::has_public_source( $source, $source_root ) ) { throw new RuntimeException( 'A public copy remains; relocation is incomplete.' ); }
 			}
 			return 'secured';
 		} catch ( RuntimeException $error ) {
