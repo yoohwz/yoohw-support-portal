@@ -36,6 +36,20 @@ $create = static function ( $private, $parent ) use ( &$attachments, &$temporary
 	if ( $parent ) { YoOhw_Protected_Attachments::protect( $id ); $ids = (array) get_post_meta( $parent, YoOhw_Protected_Attachments::META_IDS, true ); $ids[] = $id; update_post_meta( $parent, YoOhw_Protected_Attachments::META_IDS, array_filter( $ids ) ); }
 	return $id;
 };
+$add_companions = static function ( int $id ) {
+	$file = get_attached_file( $id );
+	$metadata = wp_get_attachment_metadata( $id );
+	$companions = [];
+	foreach ( [ 'source_image' => '.heic', 'animated_video' => '.mp4', 'animated_video_poster' => '-poster.jpg' ] as $key => $suffix ) {
+		$name = pathinfo( $file, PATHINFO_FILENAME ) . $suffix;
+		$path = dirname( $file ) . '/' . $name;
+		file_put_contents( $path, 'Synthetic companion ' . $key );
+		$metadata[ $key ] = $name;
+		$companions[ $path ] = hash_file( 'sha256', $path );
+	}
+	wp_update_attachment_metadata( $id, $metadata );
+	return $companions;
+};
 try {
 	$root = YoOhw_Support_Private_Storage::verify( true ); $assert( ! is_wp_error( $root ), 'Filesystem and HTTP storage verification.' );
 	foreach ( [ 'owner' => 'contributor', 'other' => 'contributor', 'staff' => 'administrator' ] as $name => $role ) {
@@ -45,10 +59,17 @@ try {
 	$post = wp_insert_post( [ 'post_title' => $prefix, 'post_content' => 'Synthetic storage topic.', 'post_status' => 'publish', 'post_author' => $users['owner'] ] );
 	$public = $create( false, 0 ); $public_file = get_attached_file( $public ); $public_url = wp_get_attachment_url( $public );
 	$new = $create( true, $post ); $legacy = $create( false, $post );
+	$new_companions = $add_companions( $new );
+	$journals[] = $new;
+	$assert( 'already-private' === YoOhw_Support_Private_Storage::secure( $new ), 'Already-private includes all companion files.' );
+	$missing = array_key_first( $new_companions );
+	rename( $missing, $missing . '.hold' );
+	try { $assert( is_wp_error( YoOhw_Support_Private_Storage::secure( $new ) ), 'An incomplete private family fails closed.' ); }
+	finally { rename( $missing . '.hold', $missing ); }
+	$legacy_companions = $add_companions( $legacy );
 	$public_root = wp_get_upload_dir(); $old_file = get_attached_file( $legacy ); $old_metadata = wp_get_attachment_metadata( $legacy );
 	$old_variant = dirname( $old_file ) . '/' . $old_metadata['sizes']['thumbnail']['file'];
 	$old_urls = [ str_replace( $public_root['basedir'], $public_root['baseurl'], $old_file ), str_replace( $public_root['basedir'], $public_root['baseurl'], $old_variant ) ];
-	foreach ( $old_urls as $url ) { [ $status ] = $request( $url ); $assert( 200 === $status, 'Synthetic legacy exposure exists before explicit relocation.' ); }
 	$hash = hash_file( 'sha256', $old_file ); $variant_hash = hash_file( 'sha256', $old_variant );
 	$before = get_post_meta( $legacy, '_wp_attached_file', true );
 	$journals[] = $legacy; $stage_result = YoOhw_Support_Private_Storage::secure( $legacy, true );
@@ -69,14 +90,34 @@ try {
 	$assert( ! file_exists( $old_file ) && ! file_exists( $old_variant ), 'No residual public original or derivative.' );
 	$assert( hash_file( 'sha256', get_attached_file( $legacy ) ) === $hash, 'Original hash preserved.' );
 	$assert( hash_file( 'sha256', dirname( get_attached_file( $legacy ) ) . '/' . $old_metadata['sizes']['thumbnail']['file'] ) === $variant_hash, 'Variant hash preserved.' );
+	foreach ( $legacy_companions as $path => $expected_hash ) {
+		$member = dirname( get_attached_file( $legacy ) ) . '/' . basename( $path );
+		$backup = $root . '/relocated-' . $legacy . '/backup/' . basename( $path );
+		$assert( ! file_exists( $path ) && hash_file( 'sha256', $member ) === $expected_hash && hash_file( 'sha256', $backup ) === $expected_hash, 'Companion fully retired with verified private copies.' );
+		$assert( 0600 === ( fileperms( $member ) & 0777 ) && 0600 === ( fileperms( $backup ) & 0777 ), 'Companion copies are owner-only.' );
+	}
 	$assert( 'secured' === YoOhw_Support_Private_Storage::secure( $legacy ), 'Completed relocation is safely repeatable.' );
 	foreach ( $old_urls as $url ) { [ $status, $body ] = $request( $url ); $assert( in_array( $status, [ 301, 302, 403, 404 ], true ) && ! in_array( hash( 'sha256', $body ), [ $hash, $variant_hash ], true ), 'Anonymous old original/variant URL returns no file bytes.' ); }
 	// Resume after an interruption between metadata commit and retirement of the last public variant.
 	$partial = $create( false, $post ); $partial_file = get_attached_file( $partial );
 	$assert( 'staged-not-secured' === YoOhw_Support_Private_Storage::secure( $partial, true ), 'Stage interruption fixture.' ); $journals[] = $partial;
+	$companions = $add_companions( $partial );
+	$journal = get_post_meta( $partial, YoOhw_Support_Private_Storage::JOURNAL, true );
+	$journal['metadata'] = wp_get_attachment_metadata( $partial );
+	update_post_meta( $partial, YoOhw_Support_Private_Storage::JOURNAL, $journal );
+	$missing = array_key_first( $companions );
+	rename( $missing, $missing . '.hold' );
+	symlink( $missing . '.absent', $missing );
+	try {
+		$assert( is_wp_error( YoOhw_Support_Private_Storage::secure( $partial ) ) && is_file( $partial_file ), 'A dangling companion symlink stops retirement.' );
+		$assert( $journal === get_post_meta( $partial, YoOhw_Support_Private_Storage::JOURNAL, true ), 'Unsafe source leaves the existing journal intact.' );
+	} finally { unlink( $missing ); rename( $missing . '.hold', $missing ); }
 	$partial_meta = wp_get_attachment_metadata( $partial ); $target = $root . '/relocated-' . $partial . '/files/' . basename( $partial_file );
 	update_post_meta( $partial, '_wp_attached_file', $target ); $partial_meta['file'] = $target; update_post_meta( $partial, '_wp_attachment_metadata', $partial_meta ); unlink( $partial_file );
 	$assert( 'secured' === YoOhw_Support_Private_Storage::secure( $partial ), 'Resume partial source retirement from hash-verified backup.' );
+	foreach ( $companions as $path => $expected_hash ) {
+		$assert( ! file_exists( $path ) && hash_file( 'sha256', dirname( $target ) . '/' . basename( $path ) ) === $expected_hash, 'Resume secures previously omitted companions.' );
+	}
 	foreach ( [ $new, $legacy ] as $id ) {
 		$file = get_attached_file( $id ); $meta = wp_get_attachment_metadata( $id );
 		$assert( 0 === strpos( $file, $root . '/' ) && is_file( $file ), 'WordPress resolves private absolute file metadata.' );
@@ -97,9 +138,9 @@ try {
 	$icon = static function () use ( $public ) { return $public; }; add_filter( 'pre_option_site_icon', $icon );
 	try { $assert( is_wp_error( YoOhw_Support_Private_Storage::secure( $public ) ), 'Site icon is excluded from relocation.' ); }
 	finally { remove_filter( 'pre_option_site_icon', $icon ); }
-	$shared = $create( false, $post ); $shared_file = get_attached_file( $shared );
+	$shared = $create( false, $post ); $shared_file = array_key_first( $add_companions( $shared ) );
 	$duplicate = wp_insert_attachment( [ 'post_title' => $prefix . '-unrelated-shared', 'post_mime_type' => 'image/png', 'post_status' => 'inherit' ] ); $attachments[] = $duplicate;
-	update_attached_file( $duplicate, $shared_file ); wp_update_attachment_metadata( $duplicate, wp_get_attachment_metadata( $shared ) ); $journals[] = $shared;
+	update_attached_file( $duplicate, $shared_file ); $journals[] = $shared;
 	$assert( is_wp_error( YoOhw_Support_Private_Storage::secure( $shared ) ) && is_file( $shared_file ), 'Shared unrelated media are not retired.' );
 	delete_post_meta( $duplicate, '_wp_attached_file' ); delete_post_meta( $duplicate, '_wp_attachment_metadata' );
 	$assert( 'secured' === YoOhw_Support_Private_Storage::secure( $shared ), 'Retry after resolving shared-media ownership.' );

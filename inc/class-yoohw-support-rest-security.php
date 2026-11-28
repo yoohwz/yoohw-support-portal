@@ -5,7 +5,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 /**
- * Protect support conversations from WordPress core REST endpoints.
+ * Protect support conversations from WordPress core APIs.
  *
  * Support topics use the built-in post and comment data models. Core REST
  * controllers do not know about the portal's topic visibility rules, and the
@@ -30,6 +30,17 @@ final class YoOhw_Support_REST_Security {
 
 	public static function init(): void {
 		add_filter( 'rest_pre_dispatch', [ __CLASS__, 'protect_core_routes' ], 10, 3 );
+		add_filter( 'wp_ability_permission_result', [ __CLASS__, 'protect_core_abilities' ], 10, 2 );
+	}
+
+	/** Require support read authority before Core can query content or its authors. */
+	public static function protect_core_abilities( $permission, string $ability_name ) {
+		if ( true !== $permission || ! in_array( $ability_name, [ 'core/content-query', 'core/users-query' ], true ) ) {
+			return $permission;
+		}
+
+		// Applies in both storage modes because native support posts can remain after a mode change.
+		return current_user_can( YoOhw_Support_Capabilities::VIEW_ALL_TOPICS );
 	}
 
 	/**
