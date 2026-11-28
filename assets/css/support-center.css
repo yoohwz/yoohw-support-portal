@@ -138,6 +138,25 @@
 	backdrop-filter: blur(14px);
 }
 
+@media screen {
+	.yoohw-support-body.admin-bar .yoohw-shell-header {
+		top: var(--wp-admin--admin-bar--height, 32px);
+	}
+}
+
+@media screen and (max-width: 782px) {
+	.yoohw-support-body.admin-bar .yoohw-shell-header {
+		top: var(--wp-admin--admin-bar--height, 46px);
+	}
+}
+
+/* At this width the WordPress toolbar scrolls away with the page. */
+@media screen and (max-width: 600px) {
+	.yoohw-support-body.admin-bar .yoohw-shell-header {
+		top: 0;
+	}
+}
+
 .yoohw-brand {
 	display: inline-flex;
 	align-items: center;
