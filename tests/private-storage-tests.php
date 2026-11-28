@@ -104,6 +104,10 @@ try {
 	$companions = $add_companions( $partial );
 	$journal = get_post_meta( $partial, YoOhw_Support_Private_Storage::JOURNAL, true );
 	$journal['metadata'] = wp_get_attachment_metadata( $partial );
+	$incomplete = $journal;
+	array_shift( $incomplete['files'] );
+	update_post_meta( $partial, YoOhw_Support_Private_Storage::JOURNAL, $incomplete );
+	$assert( is_wp_error( YoOhw_Support_Private_Storage::secure( $partial ) ) && is_file( $partial_file ), 'A prior journal missing its original file record fails closed.' );
 	update_post_meta( $partial, YoOhw_Support_Private_Storage::JOURNAL, $journal );
 	$missing = array_key_first( $companions );
 	rename( $missing, $missing . '.hold' );
@@ -140,8 +144,9 @@ try {
 	finally { remove_filter( 'pre_option_site_icon', $icon ); }
 	$shared = $create( false, $post ); $shared_file = array_key_first( $add_companions( $shared ) );
 	$duplicate = wp_insert_attachment( [ 'post_title' => $prefix . '-unrelated-shared', 'post_mime_type' => 'image/png', 'post_status' => 'inherit' ] ); $attachments[] = $duplicate;
-	update_attached_file( $duplicate, $shared_file ); $journals[] = $shared;
-	$assert( is_wp_error( YoOhw_Support_Private_Storage::secure( $shared ) ) && is_file( $shared_file ), 'Shared unrelated media are not retired.' );
+	$alias = dirname( $shared_file ) . '/./' . basename( $shared_file );
+	update_post_meta( $duplicate, '_wp_attached_file', $alias ); $journals[] = $shared;
+	$assert( is_wp_error( YoOhw_Support_Private_Storage::secure( $shared ) ) && is_file( $shared_file ), 'Relocation preserves a shared companion referenced through a path alias.' );
 	delete_post_meta( $duplicate, '_wp_attached_file' ); delete_post_meta( $duplicate, '_wp_attachment_metadata' );
 	$assert( 'secured' === YoOhw_Support_Private_Storage::secure( $shared ), 'Retry after resolving shared-media ownership.' );
 	$bad_meta = wp_get_attachment_metadata( $new ); $saved_meta = $bad_meta; $bad_meta['sizes']['thumbnail']['file'] = '../outside.png'; wp_update_attachment_metadata( $new, $bad_meta );

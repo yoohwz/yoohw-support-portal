@@ -124,7 +124,7 @@ final class YoOhw_Support_Private_Storage {
 	}
 
 	/** Include every core-generated member of an attachment family; never coerce traversal to basename. */
-	private static function family( int $id, ?string $file = null ): array {
+	private static function family( int $id, ?string $file = null, bool $include_companions = true ): array {
 		$file = $file ?? get_attached_file( $id, true );
 		if ( ! $file || ! path_is_absolute( $file ) ) {
 			throw new RuntimeException( 'Attachment file path is unavailable.' );
@@ -132,7 +132,11 @@ final class YoOhw_Support_Private_Storage {
 		$metadata = wp_get_attachment_metadata( $id, true );
 		$names = [ basename( $file ) ];
 		foreach ( (array) ( $metadata['sizes'] ?? [] ) as $size ) { $names[] = $size['file'] ?? ''; }
-		foreach ( [ 'original_image', 'thumb', 'source_image', 'animated_video', 'animated_video_poster' ] as $key ) {
+		$keys = [ 'original_image', 'thumb' ];
+		if ( $include_companions ) {
+			$keys = array_merge( $keys, [ 'source_image', 'animated_video', 'animated_video_poster' ] );
+		}
+		foreach ( $keys as $key ) {
 			if ( ! empty( $metadata[ $key ] ) ) { $names[] = $metadata[ $key ]; }
 		}
 		$backups = get_post_meta( $id, '_wp_attachment_backup_sizes', true );
@@ -165,8 +169,13 @@ final class YoOhw_Support_Private_Storage {
 		global $wpdb;
 		$others = $wpdb->get_col( $wpdb->prepare( "SELECT DISTINCT post_id FROM {$wpdb->postmeta} WHERE post_id <> %d AND meta_key IN ('_wp_attached_file','_wp_attachment_metadata','_wp_attachment_backup_sizes') AND meta_value LIKE %s", $id, '%' . $wpdb->esc_like( basename( $source ) ) . '%' ) );
 		foreach ( $others as $other ) {
-			if ( 'attachment' === get_post_type( $other ) && in_array( $source, self::family( (int) $other ), true ) ) {
-				throw new RuntimeException( 'A file is shared with another media attachment; resolve ownership before relocation.' );
+			if ( 'attachment' !== get_post_type( $other ) ) {
+				continue;
+			}
+			foreach ( self::family( (int) $other ) as $member ) {
+				if ( $member === $source || realpath( $member ) === $source ) {
+					throw new RuntimeException( 'A file is shared with another media attachment; resolve ownership before relocation.' );
+				}
 			}
 		}
 	}
@@ -200,7 +209,8 @@ final class YoOhw_Support_Private_Storage {
 		}
 		try {
 			$journal = get_post_meta( $id, self::JOURNAL, true );
-			if ( ! $journal ) {
+			$resuming = (bool) $journal;
+			if ( ! $resuming ) {
 				$file = get_attached_file( $id, true );
 				if ( $file && self::within( $file, $root ) ) {
 					foreach ( self::family( $id ) as $member ) {
@@ -214,7 +224,7 @@ final class YoOhw_Support_Private_Storage {
 			$uploads = wp_get_upload_dir();
 			$source_root = realpath( $uploads['basedir'] );
 			$original = $journal['attached_file'] ?? '';
-			if ( ! $source_root || ! is_string( $original ) || '' === $original || ! is_array( $journal['files'] ?? null ) ) {
+			if ( ! $source_root || ! is_string( $original ) || '' === $original || ! is_array( $journal['files'] ?? null ) || ! array_key_exists( 'metadata', $journal ) || ! array_key_exists( 'backup_sizes', $journal ) ) {
 				throw new RuntimeException( 'The original attachment path or recovery journal is unavailable.' );
 			}
 			$original = path_is_absolute( $original ) ? $original : $uploads['basedir'] . '/' . $original;
@@ -235,6 +245,9 @@ final class YoOhw_Support_Private_Storage {
 					throw new RuntimeException( 'The recovery journal does not match the attachment family.' );
 				}
 				$recorded[ $source ] = true;
+			}
+			if ( $resuming && array_diff( self::family( $id, $original, false ), array_keys( $recorded ) ) ) {
+				throw new RuntimeException( 'The recovery journal is missing an original file record.' );
 			}
 			foreach ( $family as $source ) {
 				$exists = self::has_public_source( $source, $source_root );
