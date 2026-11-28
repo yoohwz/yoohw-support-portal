@@ -10,6 +10,7 @@
   function setupNavigation() {
     var toggle = document.querySelector(".yoohw-nav-toggle");
     var nav = document.getElementById("yoohw-support-nav");
+    var skipLink = document.querySelector(".yoohw-skip-link");
 
     if (!toggle || !nav) return;
 
@@ -18,6 +19,13 @@
       toggle.setAttribute("aria-expanded", isOpen ? "false" : "true");
       nav.classList.toggle("is-open", !isOpen);
     });
+
+    if (skipLink) {
+      skipLink.addEventListener("click", function () {
+        toggle.setAttribute("aria-expanded", "false");
+        nav.classList.remove("is-open");
+      });
+    }
   }
 
   function setupBrandIcon() {
