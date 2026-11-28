@@ -275,6 +275,27 @@ try {
 	$assert( false !== strpos( $attempts[0]['message'], YoOhw_Support_Email_Template::EMAIL_TEMPLATE_MARKER ), 'Enabled global template wraps WordPress mail.' );
 	$sample = YoOhw_Support_Email_Template::sample_html();
 	$assert( false === strpos( $sample, 'PRIVATE-' ) && false !== strpos( $sample, 'No support conversation data' ), 'Preview content is fixed sample without fixture conversation data.' );
+	$site_icon_url = 'https://example.invalid/support-icon.png';
+	$site_icon_filter = static function () use ( &$site_icon_url ) { return $site_icon_url; };
+	add_filter( 'get_site_icon_url', $site_icon_filter );
+	try {
+		$icon = '<img src="' . $site_icon_url . '" width="48" height="48" alt=""';
+		unset( $settings['email_show_site_icon'] );
+		$assert( false !== strpos( YoOhw_Support_Email_Template::sample_html(), $icon ), 'An existing configuration uses the default site icon in the email header.' );
+		$set( [ 'email_show_site_icon' => '0' ] );
+		$assert( false === strpos( YoOhw_Support_Email_Template::sample_html(), '<img ' ), 'Email preview omits the site icon when disabled.' );
+		$clean = YoOhw_Support_Settings::sanitize( [ '_tab' => 'general', 'email_show_site_icon' => '1' ] );
+		$assert( '0' === $clean['email_show_site_icon'], 'Saving General preserves the email header preference.' );
+		$set( [ 'email_show_site_icon' => '1' ] );
+		$attempts = [];
+		wp_mail( 'owner-' . $prefix . '@example.invalid', 'Account notification', 'Synthetic account text' );
+		$assert( 1 === count( $attempts ) && false !== strpos( $attempts[0]['message'], $icon ), 'Wrapped mail uses the saved site icon preference.' );
+		$site_icon_url = '';
+		$sample_without_icon = YoOhw_Support_Email_Template::sample_html();
+		$assert( false === strpos( $sample_without_icon, '<img ' ) && false !== strpos( $sample_without_icon, 'Example support notification' ), 'A missing site icon leaves the email title visible.' );
+	} finally {
+		remove_filter( 'get_site_icon_url', $site_icon_filter );
+	}
 
 	// Endpoint guards: anonymous/customer denied even with valid nonce; manager authorized by capability.
 	foreach ( [ 0, $users['owner'] ] as $viewer ) {

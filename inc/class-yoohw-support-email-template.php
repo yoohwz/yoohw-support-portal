@@ -116,6 +116,23 @@ class YoOhw_Support_Email_Template {
 				'color'       => $palette['primary_text'],
 			]
 		);
+		$header_content = '
+			<div style="' . $kicker_style . '">' . esc_html( $site_name ) . '</div>
+			<div style="' . $heading_style . '">' . esc_html( $heading ) . '</div>';
+		if ( class_exists( 'YoOhw_Support_Settings' ) && YoOhw_Support_Settings::feature_enabled( 'email_show_site_icon' ) ) {
+			$site_icon_url = esc_url_raw( get_site_icon_url( 96 ), [ 'http', 'https' ] );
+			if ( '' !== $site_icon_url ) {
+				$header_content = '
+					<table role="presentation" cellspacing="0" cellpadding="0" border="0">
+						<tr>
+							<td valign="middle" style="padding-right:14px;">
+								<img src="' . esc_url( $site_icon_url ) . '" width="48" height="48" alt="" style="display:block;border:0;border-radius:8px;">
+							</td>
+							<td valign="middle">' . $header_content . '</td>
+						</tr>
+					</table>';
+			}
+		}
 		$content_style     = self::email_style(
 			[
 				'padding'     => '30px',
@@ -168,12 +185,7 @@ class YoOhw_Support_Email_Template {
 
 							<tr>
 								<td style="' . $header_style . '">
-									<div style="' . $kicker_style . '">
-										' . esc_html( $site_name ) . '
-									</div>
-									<div style="' . $heading_style . '">
-										' . esc_html( $heading ) . '
-									</div>
+									' . $header_content . '
 								</td>
 							</tr>
 
