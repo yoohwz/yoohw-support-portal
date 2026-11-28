@@ -4,7 +4,7 @@ Tags: customer support, help desk, ticket system, helpdesk, support
 Requires at least: 6.2
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.1.3
+Stable tag: 1.1.4
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -169,16 +169,19 @@ Third-party components and their license notices are documented in `third-party-
 
 == Changelog ==
 
-= 1.1.3 =
-Release date: Nov 15, 2026
+= 1.1.4 =
+Release date: Nov 28, 2026
 
-* New: Choose Working days for auto-resolve, topic-closing warnings, and support follow-up reminders in WordPress posts/comments storage. Days off pause the timers and prevent these actions; all seven days are selected by default.
-* New: Choose Site settings or Visitor’s browser for frontend date and time display in both storage modes, with local timezone details and site-formatted fallback when JavaScript is unavailable. Site settings remains the default.
-* Fixed: Isolated-storage dates and account join dates use the WordPress timezone when displayed with site settings.
-* Fixed: Pasted replies retain visible paragraph and line breaks when editor cleanup removes clipboard formatting.
-* Improved: Plugin scripts and styles use the plugin version on production/staging sites and file modification times on local/development sites for consistent cache refreshes.
+* New: Show the WordPress Site Icon beside the site name and heading in Support Portal emails. Turn it off under Emails > Email template.
+* Security: Require the existing support read capability when WordPress 7.2 Core Abilities query content or users on a Support Portal site.
+* Fixed: Include WordPress-generated companion files when securing legacy support attachments or resuming a relocation.
+* Improved: Support topic actions on the WordPress admin bar align with their labels on desktop and appear as icons on mobile.
+* Fixed: Keep the portal header below the fixed WordPress admin bar while scrolling. The keyboard skip link stays visible when focused and moves focus to the main content.
 
 == Upgrade Notice ==
+
+= 1.1.4 =
+If you previously secured a legacy support attachment that has WordPress-generated companion files, rerun `wp ysp attachments secure <id>` for that attachment in WordPress posts/comments mode to relocate any remaining companions.
 
 = 1.1.0 =
 Before upgrading from 1.0.0, block public access to old support files and relocate owned attachments with `wp ysp attachments secure <id>`. New uploads require verified private storage. Back up files/database and follow `inc/attachment-storage.md`; activation does not migrate files.

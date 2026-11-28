@@ -1,5 +1,14 @@
 === Support Portal Changelog ===
 
+= 1.1.4 =
+Release date: Nov 28, 2026
+
+* New: Show the WordPress Site Icon beside the site name and heading in Support Portal emails. Turn it off under Emails > Email template.
+* Security: Require the existing support read capability when WordPress 7.2 Core Abilities query content or users on a Support Portal site.
+* Fixed: Include WordPress-generated companion files when securing legacy support attachments or resuming a relocation.
+* Improved: Support topic actions on the WordPress admin bar align with their labels on desktop and appear as icons on mobile.
+* Fixed: Keep the portal header below the fixed WordPress admin bar while scrolling. The keyboard skip link stays visible when focused and moves focus to the main content.
+
 = 1.1.3 =
 Release date: Nov 15, 2026
 
