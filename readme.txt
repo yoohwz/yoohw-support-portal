@@ -167,6 +167,15 @@ Support Portal is licensed under the GNU General Public License v2.0 or later. S
 
 Third-party components and their license notices are documented in `third-party-licenses.txt`.
 
+== Screenshots ==
+
+1. Search and filter your support topics by status or category, and see reply counts at a glance.
+2. Follow a private conversation with clearly labeled customer and support replies.
+3. Create a support topic on mobile with a rich-text editor and file attachments.
+4. Open guides, review your topics, or start a new request from the portal dashboard.
+5. Choose whether to show the Site Icon in email headers, then preview or test the template from WordPress settings.
+6. See the Site Icon beside the site name and title in a support reply notification.
+
 == Changelog ==
 
 = 1.1.4 =
