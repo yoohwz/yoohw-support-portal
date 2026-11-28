@@ -23,10 +23,10 @@ $credit_label  = YoOhw_Support_Settings::credit_label();
 </head>
 <body <?php body_class( 'yoohw-support-body' ); ?>>
 <?php wp_body_open(); ?>
-<a class="yoohw-skip-link" href="#yoohw-support-main"><?php esc_html_e( 'Skip to support content', 'yoohw-support-portal' ); ?></a>
 
 <div class="yoohw-support" data-view="<?php echo esc_attr( $view ); ?>">
 	<header class="yoohw-shell-header">
+		<a class="yoohw-skip-link" href="#yoohw-support-main"><?php esc_html_e( 'Skip to support content', 'yoohw-support-portal' ); ?></a>
 		<a class="yoohw-brand" href="<?php echo esc_url( YoOhw_Support_Router::url( 'dashboard' ) ); ?>">
 			<?php if ( $site_icon_url ) : ?>
 				<span class="yoohw-brand-mark">
@@ -56,7 +56,7 @@ $credit_label  = YoOhw_Support_Settings::credit_label();
 		</nav>
 	</header>
 
-	<main class="yoohw-shell-main" id="yoohw-support-main">
+	<main class="yoohw-shell-main" id="yoohw-support-main" tabindex="-1">
 		<div class="yoohw-page-heading">
 			<p class="yoohw-kicker"><?php echo esc_html( YoOhw_Support_Controller::page_kicker( $view ) ); ?></p>
 			<h1><?php echo esc_html( $page_title ); ?></h1>
