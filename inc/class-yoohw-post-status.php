@@ -667,7 +667,7 @@ final class YoOhw_Post_Status_Resolved {
 				@media screen and (max-width: 782px) {
 					#wpadminbar #wp-toolbar :is(#wp-admin-bar-yo-topic-status-action, #wp-admin-bar-yo-topic-trash-action) {
 						display: block;
-						--yoohw-toolbar-icon-size: 22px;
+						--yoohw-toolbar-icon-size: 32px;
 					}
 
 					#wpadminbar #wp-toolbar :is(#wp-admin-bar-yo-topic-status-action, #wp-admin-bar-yo-topic-trash-action) > .ab-item {
