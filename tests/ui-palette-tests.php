@@ -7,6 +7,11 @@ function sanitize_hex_color( $value ) {
 	return preg_match( '/^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i', $value ) ? $value : null;
 }
 
+function apply_filters( $hook, $value ) {
+	return $value;
+}
+
+require dirname( __DIR__ ) . '/inc/class-yoohw-support-email-settings.php';
 require dirname( __DIR__ ) . '/inc/class-yoohw-support-settings.php';
 
 function ysp_test_luminance( string $hex ): float {
@@ -35,10 +40,10 @@ function ysp_test_contrast( string $foreground, string $background, string $cont
 
 $derive = new ReflectionMethod( YoOhw_Support_Settings::class, 'derive_ui_palette' );
 $derive->setAccessible( true );
-$defaults = [ 'ui_primary_color' => '#2563eb', 'ui_background_color' => '#f6f7f9' ];
+$defaults = YoOhw_Support_Settings::defaults();
 $checks   = 0;
-foreach ( [ '#000000', '#0f172a', '#374151', '#737373', '#777777', '#888888', '#f6f7f9', '#ffffff' ] as $background ) {
-	foreach ( [ '#ffffff', '#fef08a', '#93c5fd', '#22c55e', '#2563eb', '#8caf31', '#808080', '#000000' ] as $primary ) {
+foreach ( [ '#000000', '#0f172a', '#374151', '#737373', '#777777', '#888888', '#f6f7f9', '#ffffff', $defaults['ui_background_color'] ] as $background ) {
+	foreach ( [ '#ffffff', '#fef08a', '#93c5fd', '#22c55e', '#2563eb', '#8caf31', '#808080', '#000000', $defaults['ui_primary_color'] ] as $primary ) {
 		$palette = $derive->invoke( null, [ 'ui_background_color' => $background, 'ui_primary_color' => $primary ], $defaults );
 		if ( $palette['primary'] !== $primary || $palette['background'] !== $background ) {
 			throw new RuntimeException( 'The chosen primary/background color must be retained.' );
@@ -56,7 +61,7 @@ foreach ( [ '#000000', '#0f172a', '#374151', '#737373', '#777777', '#888888', '#
 	}
 }
 $fallback = $derive->invoke( null, [ 'ui_background_color' => 'invalid', 'ui_primary_color' => '' ], $defaults );
-if ( $fallback['primary'] !== '#2563eb' || $fallback['background'] !== '#f6f7f9' ) {
-	throw new RuntimeException( 'Invalid colors must use the existing defaults.' );
+if ( $fallback['primary'] !== '#225c56' || $fallback['background'] !== '#f3f7f5' ) {
+	throw new RuntimeException( 'Invalid colors must use the brand defaults.' );
 }
 echo "ui-palette-tests-ok ($checks contrast pairs)\n";

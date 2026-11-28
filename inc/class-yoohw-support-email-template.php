@@ -217,18 +217,18 @@ class YoOhw_Support_Email_Template {
 
 	private static function get_email_palette(): array {
 		$defaults = [
-			'primary'        => '#2563eb',
-			'primary_strong' => '#1d4ed8',
-			'primary_link'   => '#1d4ed8',
-			'primary_soft'   => '#eef2ff',
-			'primary_faint'  => '#f8fbff',
-			'primary_border' => '#bfdbfe',
+			'primary'        => '#225c56',
+			'primary_strong' => '#1d4d48',
+			'primary_link'   => '#1d4d48',
+			'primary_soft'   => '#e9efee',
+			'primary_faint'  => '#f6f8f8',
+			'primary_border' => '#abc1bf',
 			'primary_text'   => '#ffffff',
-			'background'     => '#f6f7f9',
-			'surface'        => '#ffffff',
-			'border'         => '#e5e7eb',
+			'background'     => '#f3f7f5',
+			'surface'        => '#fdfefd',
+			'border'         => '#d4d9dc',
 			'text'           => '#18212f',
-			'muted'          => '#647084',
+			'muted'          => '#5f6a7d',
 		];
 
 		if ( class_exists( 'YoOhw_Support_Settings' ) && method_exists( 'YoOhw_Support_Settings', 'ui_palette' ) ) {
