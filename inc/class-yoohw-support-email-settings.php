@@ -30,6 +30,7 @@ class YoOhw_Support_Email_Settings {
 			'email_followup_hours' => null,
 			'email_close_hours'    => null,
 			'email_global_template' => '1',
+			'email_show_site_icon'  => '1',
 			'email_resume_after'    => [],
 		];
 	}
@@ -85,8 +86,7 @@ class YoOhw_Support_Email_Settings {
 			}
 			$clean[$key] = 'email_from_name' === $key ? sanitize_text_field( $raw ) : sanitize_email( $raw );
 		}
-		foreach ( [ 'admin', 'author', 'reply', 'followup', 'close', 'global_template' ] as $type ) {
-			$key = 'global_template' === $type ? 'email_global_template' : 'email_notify_' . $type;
+		foreach ( [ 'email_notify_admin', 'email_notify_author', 'email_notify_reply', 'email_notify_followup', 'email_notify_close', 'email_global_template', 'email_show_site_icon' ] as $key ) {
 			if ( array_key_exists( $key, $value ) ) {
 				$clean[$key] = in_array( $value[$key], [ '1', 1, true ], true ) ? '1' : '0';
 			}
@@ -245,6 +245,8 @@ class YoOhw_Support_Email_Settings {
 		<table class="form-table" role="presentation"><tr><th scope="row"><?php esc_html_e( 'Email template', 'yoohw-support-portal' ); ?></th><td>
 		<?php self::checkbox( 'email_global_template', __( 'Apply the Support Portal template to all WordPress emails', 'yoohw-support-portal' ) ); ?>
 		<p class="description"><?php esc_html_e( 'The global template applies in WordPress posts/comments mode. Support notifications and sample messages always use the portal template. Topic notification switches do not disable registration or password reset emails.', 'yoohw-support-portal' ); ?></p>
+		<?php self::checkbox( 'email_show_site_icon', __( 'Show the site icon in the email header', 'yoohw-support-portal' ) ); ?>
+		<p class="description"><?php esc_html_e( 'Uses the WordPress Site Icon shown in the Support Portal header.', 'yoohw-support-portal' ); ?></p>
 		</td></tr></table>
 		<?php
 	}
