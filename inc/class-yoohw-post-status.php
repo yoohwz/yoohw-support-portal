@@ -639,6 +639,31 @@ final class YoOhw_Post_Status_Resolved {
 	}
 
 	public static function enqueue_frontend_assets(): void {
+		if ( is_admin_bar_showing() ) {
+			wp_add_inline_style(
+				'admin-bar',
+				<<<'CSS'
+				@media screen and (min-width: 783px) {
+					#wpadminbar #wp-toolbar :is(#wp-admin-bar-yo-topic-status-action, #wp-admin-bar-yo-topic-trash-action) > .ab-item {
+						display: flex;
+						align-items: center;
+						gap: 6px;
+					}
+
+					#wpadminbar #wp-toolbar :is(#wp-admin-bar-yo-topic-status-action, #wp-admin-bar-yo-topic-trash-action) > .ab-item > .ab-icon {
+						float: none;
+						flex: 0 0 16px;
+						width: 16px;
+						height: 16px;
+						margin: 0;
+						padding: 0;
+						font-size: 16px;
+					}
+				}
+				CSS
+			);
+		}
+
 		if ( class_exists( 'YoOhw_Support_Router' ) && YoOhw_Support_Router::is_plugin_ui_request() ) {
 			return;
 		}
