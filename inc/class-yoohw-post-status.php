@@ -643,21 +643,47 @@ final class YoOhw_Post_Status_Resolved {
 			wp_add_inline_style(
 				'admin-bar',
 				<<<'CSS'
-				@media screen and (min-width: 783px) {
-					#wpadminbar #wp-toolbar :is(#wp-admin-bar-yo-topic-status-action, #wp-admin-bar-yo-topic-trash-action) > .ab-item {
-						display: flex;
-						align-items: center;
-						gap: 6px;
+				#wpadminbar #wp-toolbar :is(#wp-admin-bar-yo-topic-status-action, #wp-admin-bar-yo-topic-trash-action) > .ab-item {
+					display: flex;
+					align-items: center;
+					gap: 6px;
+				}
+
+				#wpadminbar #wp-toolbar :is(#wp-admin-bar-yo-topic-status-action, #wp-admin-bar-yo-topic-trash-action) .ab-icon {
+					float: none;
+					flex: none;
+					width: var(--yoohw-toolbar-icon-size, 16px);
+					height: var(--yoohw-toolbar-icon-size, 16px);
+					margin: 0;
+					padding: 0;
+				}
+
+				#wpadminbar #wp-toolbar :is(#wp-admin-bar-yo-topic-status-action, #wp-admin-bar-yo-topic-trash-action) .ab-icon::before {
+					display: block;
+					font-size: var(--yoohw-toolbar-icon-size, 16px);
+					line-height: 1;
+				}
+
+				@media screen and (max-width: 782px) {
+					#wpadminbar #wp-toolbar :is(#wp-admin-bar-yo-topic-status-action, #wp-admin-bar-yo-topic-trash-action) {
+						display: block;
+						--yoohw-toolbar-icon-size: 22px;
 					}
 
-					#wpadminbar #wp-toolbar :is(#wp-admin-bar-yo-topic-status-action, #wp-admin-bar-yo-topic-trash-action) > .ab-item > .ab-icon {
-						float: none;
-						flex: 0 0 16px;
-						width: 16px;
-						height: 16px;
-						margin: 0;
+					#wpadminbar #wp-toolbar :is(#wp-admin-bar-yo-topic-status-action, #wp-admin-bar-yo-topic-trash-action) > .ab-item {
+						justify-content: center;
+						width: 44px;
+					}
+
+					#wpadminbar #wp-toolbar :is(#wp-admin-bar-yo-topic-status-action, #wp-admin-bar-yo-topic-trash-action) .ab-label {
+						display: block;
+						position: absolute;
+						width: 1px;
+						height: 1px;
+						margin: -1px;
 						padding: 0;
-						font-size: 16px;
+						overflow: hidden;
+						clip-path: inset(50%);
 					}
 				}
 				CSS
