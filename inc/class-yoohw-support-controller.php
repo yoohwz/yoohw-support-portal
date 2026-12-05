@@ -1084,11 +1084,28 @@ class YoOhw_Support_Controller {
 		$is_admin            = current_user_can( YoOhw_Support_Capabilities::MANAGE_CATEGORIES );
 
 		$categories = self::get_available_categories( $user_access_codes, $is_admin, $user_id );
+		$settings   = YoOhw_Support_Settings::get();
 
 		ob_start();
 		?>
 		<form id="yoohw_post_form" class="yoohw-form yoohw-topic-form" action="" method="post" enctype="multipart/form-data" data-yoohw-form="topic">
 			<?php wp_nonce_field( 'yoohw_submit_post', 'yoohw_submit_post_nonce' ); ?>
+
+			<?php if ( '1' === $settings['show_working_days'] && ! YoOhw_Support_Settings::uses_isolated_storage() ) : ?>
+				<div class="yoohw-field yoohw-working-days">
+					<strong><?php esc_html_e( 'Working days', 'yoohw-support-portal' ); ?></strong>
+					<span>
+						<?php
+						printf(
+							/* translators: 1: Working days, 2: WordPress timezone. */
+							esc_html__( '%1$s (%2$s)', 'yoohw-support-portal' ),
+							esc_html( self::working_days_label( $settings['working_days'] ) ),
+							esc_html( wp_timezone_string() )
+						);
+						?>
+					</span>
+				</div>
+			<?php endif; ?>
 
 			<div class="yoohw-field">
 				<label class="yoohw-reply-field-label" for="yoohw_post_title">
@@ -1184,6 +1201,30 @@ class YoOhw_Support_Controller {
 		</form>
 		<?php
 		return ob_get_clean();
+	}
+
+	private static function working_days_label( array $days ): string {
+		global $wp_locale;
+
+		$week     = [ 1, 2, 3, 4, 5, 6, 0 ];
+		$selected = array_intersect( $week, $days );
+		$count    = count( $selected );
+
+		if ( 7 === $count ) {
+			return __( 'Every day', 'yoohw-support-portal' );
+		}
+
+		$names = array_map( [ $wp_locale, 'get_weekday' ], $selected );
+		$first = array_key_first( $names );
+		$last  = array_key_last( $names );
+
+		if ( $count > 2 && $last - $first + 1 === $count ) {
+			/* translators: 1: First working day, 2: Last working day. */
+			return sprintf( __( '%1$s–%2$s', 'yoohw-support-portal' ), $names[ $first ], $names[ $last ] );
+		}
+
+		/* translators: Separator between working days. */
+		return implode( __( ', ', 'yoohw-support-portal' ), $names );
 	}
 
 	public static function render_login_form(): string {
