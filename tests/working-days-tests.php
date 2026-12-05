@@ -28,6 +28,17 @@ add_filter( 'pre_wp_mail', $mail, PHP_INT_MAX, 2 );
 try {
 	$all = [ 0, 1, 2, 3, 4, 5, 6 ]; $week = [ 1, 2, 3, 4, 5 ];
 	$assert( $all === $settings['working_days'], 'Default selects seven days.' );
+	$assert( '0' === $settings['show_working_days'], 'Customer notice is off by default.' );
+	$settings['show_working_days'] = '1';
+	$clean = YoOhw_Support_Settings::sanitize( [ '_tab' => 'general', 'show_working_days' => '0' ] );
+	$assert( '0' === $clean['show_working_days'], 'An unchecked checkbox turns the notice off.' );
+	$clean = YoOhw_Support_Settings::sanitize( [ '_tab' => 'general', 'show_working_days' => '1' ] );
+	$assert( '1' === $clean['show_working_days'], 'A checked checkbox turns the notice on.' );
+	foreach ( [ 'general', 'emails' ] as $tab ) {
+		$clean = YoOhw_Support_Settings::sanitize( [ '_tab' => $tab ] );
+		$assert( '1' === $clean['show_working_days'], 'An omitted checkbox keeps the saved setting.' );
+	}
+	$settings['show_working_days'] = '0';
 	unset( $settings['working_days'] );
 	$assert( $all === YoOhw_Support_Settings::working_days(), 'Old options without key use seven days.' );
 	$settings['working_days'] = $week;
@@ -147,10 +158,11 @@ try {
 	wp_set_current_user( $users['support'] );
 	$settings['working_days'] = $all;
 	ob_start(); YoOhw_Support_Settings::render_working_days_field(); $html = ob_get_clean();
-	$assert( 7 === substr_count( $html, 'type="checkbox"' ) && 7 === substr_count( $html, "checked='checked'" ) && false !== strpos( $html, 'UTC' ), 'UI renders seven checked days and timezone.' );
+	$assert( 8 === substr_count( $html, 'type="checkbox"' ) && 7 === substr_count( $html, "checked='checked'" ) && false !== strpos( $html, 'UTC' ), 'UI renders seven checked days, an unchecked customer toggle, and timezone.' );
 	$settings['dedicated_portal_mode'] = 'isolated';
 	ob_start(); YoOhw_Support_Settings::render_working_days_field(); $html = ob_get_clean();
 	$assert( false !== strpos( $html, 'disabled' ) && false !== strpos( $html, 'retained in isolated storage' ), 'Isolated UI retains disabled preference.' );
+	$assert( false === strpos( $html, '[show_working_days]' ), 'Isolated settings hide the customer toggle.' );
 	WP_CLI::log( "working-days-ok: $checks checks; deterministic timezone cases and synthetic runtime consumers; mail intercepted" );
 } finally {
 	foreach ( $posts as $pid ) { wp_delete_post( $pid, true ); }

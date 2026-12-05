@@ -19,8 +19,15 @@ $original_query = $GLOBALS['wp_query'];
 $original_post = $GLOBALS['post'] ?? null;
 $settings = YoOhw_Support_Settings::get();
 $mode = 'wordpress';
-$settings_filter = static function () use ( &$mode, $settings ) {
-	return array_merge( $settings, [ 'dedicated_portal_mode' => $mode, 'enable_page_ui' => '0' ] );
+$show_working_days = '0';
+$days = [ 1, 2, 3, 4, 5 ];
+$settings_filter = static function () use ( &$mode, &$show_working_days, &$days, $settings ) {
+	return array_merge( $settings, [
+		'dedicated_portal_mode' => $mode,
+		'enable_page_ui' => '0',
+		'show_working_days' => $show_working_days,
+		'working_days' => $days,
+	] );
 };
 add_filter( 'pre_option_' . YoOhw_Support_Settings::OPTION_NAME, $settings_filter );
 $assert = static function ( $condition, $message ) use ( &$checks ) {
@@ -109,6 +116,25 @@ try {
 		$assert( wp_style_is( 'yoohw-support-attachments', 'enqueued' ) && wp_script_is( 'yoohw-support-attachments', 'enqueued' ), "$mode: composer retains shared attachment assets." );
 		$assert( false !== strpos( $html, 'yoohw_submit_post_nonce' ) && false !== strpos( $html, 'yoohw_post_content' ), "$mode: compose includes nonce and editor." );
 		$assert( ( 'wordpress' === $mode ) === ( false !== strpos( $html, 'name="yoohw_attachments[]"' ) ), "$mode: attachment availability unchanged." );
+		$notice = 'yoohw-working-days';
+		$assert( false === strpos( $html, $notice ), "$mode: working days are hidden with the option off." );
+		$show_working_days = '1';
+		foreach ( [ $render( 'yoohw_post_form' ), YoOhw_Support_Controller::render_new_topic() ] as $form ) {
+			$position = strpos( $form, $notice );
+			if ( 'wordpress' === $mode ) {
+				$assert( false !== $position && $position < strpos( $form, 'id="yoohw_post_title"' ), 'Working days appear before the first field.' );
+				$assert( false !== strpos( $form, 'Monday–Friday (' . esc_html( wp_timezone_string() ) . ')' ), 'The notice shows the selected days and site timezone.' );
+			} else {
+				$assert( false === $position, 'Isolated storage hides the notice even when enabled.' );
+			}
+		}
+		if ( 'wordpress' === $mode ) {
+			$days = [ 0, 1, 2, 3, 4, 5, 6 ];
+			$assert( false !== strpos( $render( 'yoohw_post_form' ), 'Every day' ), 'A seven-day calendar uses the Every day label.' );
+			$days = [ 0, 2, 4 ];
+			$assert( false !== strpos( $render( 'yoohw_post_form' ), 'Tuesday, Thursday, Sunday' ), 'Nonconsecutive days appear individually, including Sunday.' );
+		}
+		$show_working_days = '0';
 		wp_set_current_user( 0 );
 		foreach ( [ 'yoohw_login_form' => 'yoohw_support_login_nonce', 'yoohw_lost_password_form' => 'yoohw_support_lost_password_nonce' ] as $tag => $nonce ) {
 			$html = $render( $tag );

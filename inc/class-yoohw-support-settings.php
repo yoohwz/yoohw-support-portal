@@ -78,6 +78,7 @@ class YoOhw_Support_Settings {
 			'topics_per_page'            => 8,
 			'auto_resolve_hours'         => 48,
 			'working_days'               => [ 0, 1, 2, 3, 4, 5, 6 ],
+			'show_working_days'          => '0',
 			'frontend_date_time'         => 'site',
 			'reply_avatar_mode'          => 'wordpress',
 			'docs_url'                   => self::default_site_url( '/docs/' ),
@@ -140,13 +141,19 @@ class YoOhw_Support_Settings {
 
 	public static function render_working_days_field(): void {
 		global $wp_locale;
-		$days = self::get()['working_days'];
+		$settings = self::get();
+		$days     = $settings['working_days'];
 		echo '<fieldset' . disabled( self::uses_isolated_storage(), true, false ) . '><legend class="screen-reader-text">' . esc_html__( 'Working days', 'yoohw-support-portal' ) . '</legend>';
 		// The hidden sentinel distinguishes an empty selection from an omitted field.
 		echo '<input type="hidden" name="' . esc_attr( self::OPTION_NAME . '[working_days][]' ) . '" value="">';
 		for ( $i = 1; $i <= 7; ++$i ) {
 			$day = $i % 7;
 			echo '<label style="display:inline-block;margin:0 16px 8px 0"><input type="checkbox" name="' . esc_attr( self::OPTION_NAME . '[working_days][]' ) . '" value="' . esc_attr( $day ) . '" ' . checked( in_array( $day, $days, true ), true, false ) . '> ' . esc_html( $wp_locale->get_weekday( $day ) ) . '</label> ';
+		}
+		if ( ! self::uses_isolated_storage() ) {
+			$name = self::OPTION_NAME . '[show_working_days]';
+			echo '<p><input type="hidden" name="' . esc_attr( $name ) . '" value="0">';
+			echo '<label><input type="checkbox" name="' . esc_attr( $name ) . '" value="1" ' . checked( $settings['show_working_days'], '1', false ) . '> ' . esc_html__( 'Show working days to customers', 'yoohw-support-portal' ) . '</label></p>';
 		}
 		echo '</fieldset><p class="description">' . esc_html__( 'Auto-resolve and reminders count time only on selected days. Unselected days pause the timer and these actions. Each selected day counts in full, without daily office hours. Select at least one day.', 'yoohw-support-portal' ) . '</p>';
 		/* translators: %s: WordPress timezone. */
@@ -600,7 +607,7 @@ class YoOhw_Support_Settings {
 
 		// Preserve omitted feature fields (for example the disabled isolated-storage fieldset).
 		$current = self::get();
-		foreach ( [ 'allow_topic_attachments', 'allow_reply_attachments', 'collapse_older_replies' ] as $key ) {
+		foreach ( [ 'allow_topic_attachments', 'allow_reply_attachments', 'collapse_older_replies', 'show_working_days' ] as $key ) {
 			$raw = $value[ $key ] ?? $current[ $key ];
 			$clean[ $key ] = in_array( $raw, [ '1', 1, true ], true ) ? '1' : '0';
 		}
