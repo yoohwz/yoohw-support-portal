@@ -53,12 +53,45 @@ class YoOhw_Support_Topics_List_Table extends WP_List_Table {
 	}
 
 	protected function get_bulk_actions(): array {
-		return $this->can_manage
-			? [
-				'resolve' => __( 'Mark as resolved', 'yoohw-support-portal' ),
-				'reopen'  => __( 'Reopen', 'yoohw-support-portal' ),
-			]
-			: [];
+		if ( ! $this->can_manage ) {
+			return [];
+		}
+		if ( 'trash' === $this->filters['status'] ) {
+			return [ 'restore' => __( 'Restore', 'yoohw-support-portal' ) ];
+		}
+		return [
+			'resolve' => __( 'Mark as resolved', 'yoohw-support-portal' ),
+			'reopen'  => __( 'Reopen', 'yoohw-support-portal' ),
+			'trash'   => __( 'Move to Trash', 'yoohw-support-portal' ),
+		];
+	}
+
+	protected function get_views(): array {
+		$labels = [ 'all' => __( 'All', 'yoohw-support-portal' ) ] + $this->statuses;
+		if ( $this->can_manage ) {
+			$labels['trash'] = __( 'Trash', 'yoohw-support-portal' );
+		}
+		$counts = YoOhw_Support_Database::topic_status_counts( $this->can_manage );
+		$links  = [];
+		foreach ( $labels as $view => $label ) {
+			$status = 'all' === $view ? '' : $view;
+			$links[ $view ] = [
+				'url'     => add_query_arg(
+					[
+						's'              => $this->filters['search'],
+						'm'              => $this->filters['month'],
+						'topic_category' => $this->filters['category'],
+						'topic_status'   => $status,
+						'orderby'        => $this->filters['orderby'],
+						'order'          => $this->filters['order'],
+					],
+					$this->list_url
+				),
+				'label'   => sprintf( '%s <span class="count">(%s)</span>', esc_html( $label ), esc_html( number_format_i18n( $counts[ $view ] ) ) ),
+				'current' => $status === $this->filters['status'],
+			];
+		}
+		return $this->get_views_links( $links );
 	}
 
 	protected function bulk_actions( $which = '' ): void {
@@ -89,8 +122,6 @@ class YoOhw_Support_Topics_List_Table extends WP_List_Table {
 		foreach ( YoOhw_Support_Controller::topic_category_filter_options() as $option ) {
 			$this->categories[ $option['term']->term_id ] = $option['label'];
 		}
-		$this->months = YoOhw_Support_Database::topic_creation_months();
-
 		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- All list controls are read-only.
 		$search    = isset( $_GET['s'] ) && is_string( $_GET['s'] ) ? sanitize_text_field( wp_unslash( $_GET['s'] ) ) : '';
 		$status    = isset( $_GET['topic_status'] ) && is_string( $_GET['topic_status'] ) ? sanitize_key( wp_unslash( $_GET['topic_status'] ) ) : '';
@@ -102,9 +133,12 @@ class YoOhw_Support_Topics_List_Table extends WP_List_Table {
 		$filtering = isset( $_GET['filter_action'] ) || isset( $_GET['search_topics'] );
 		// phpcs:enable WordPress.Security.NonceVerification.Recommended
 
+		$trashed      = $this->can_manage && 'trash' === $status;
+		$this->months = YoOhw_Support_Database::topic_creation_months( $trashed );
+
 		$this->filters = [
 			'search'    => $search,
-			'status'    => isset( $this->statuses[ $status ] ) ? $status : '',
+			'status'    => $trashed || isset( $this->statuses[ $status ] ) ? $status : '',
 			'category'  => isset( $this->categories[ $category ] ) ? $category : 0,
 			'month'     => in_array( $month, $this->months, true ) ? $month : '',
 			'orderby'   => 'title' === $orderby ? 'title' : 'created',
@@ -115,12 +149,13 @@ class YoOhw_Support_Topics_List_Table extends WP_List_Table {
 		$this->page_number = $filtering ? 1 : max( 1, min( $page, intdiv( PHP_INT_MAX, $per_page ) ) );
 		$args              = [
 			'search'      => $this->filters['search'],
-			'status'      => $this->filters['status'],
+			'status'      => $trashed ? '' : $this->filters['status'],
 			'category_id' => $this->filters['category'],
 			'orderby'     => $this->filters['orderby'],
 			'order'       => $this->filters['order'],
 			'page'        => $this->page_number,
 			'per_page'    => $per_page,
+			'trashed'     => $trashed,
 		];
 		if ( $this->filters['month'] ) {
 			$local                  = DateTimeImmutable::createFromFormat( '!Ym', $this->filters['month'], wp_timezone() );
@@ -165,6 +200,7 @@ class YoOhw_Support_Topics_List_Table extends WP_List_Table {
 		</p>
 		<input type="hidden" name="orderby" value="<?php echo esc_attr( $this->filters['orderby'] ); ?>">
 		<input type="hidden" name="order" value="<?php echo esc_attr( $this->filters['order'] ); ?>">
+		<input type="hidden" name="topic_status" value="<?php echo esc_attr( $this->filters['status'] ); ?>">
 		<?php
 	}
 
@@ -186,13 +222,6 @@ class YoOhw_Support_Topics_List_Table extends WP_List_Table {
 				<option value="0"><?php esc_html_e( 'All categories', 'yoohw-support-portal' ); ?></option>
 				<?php foreach ( $this->categories as $id => $label ) : ?>
 					<option value="<?php echo esc_attr( $id ); ?>" <?php selected( $this->filters['category'], $id ); ?>><?php echo esc_html( $label ); ?></option>
-				<?php endforeach; ?>
-			</select>
-			<label class="screen-reader-text" for="yoohw-topic-status"><?php esc_html_e( 'Filter by status', 'yoohw-support-portal' ); ?></label>
-			<select name="topic_status" id="yoohw-topic-status">
-				<option value=""><?php esc_html_e( 'All statuses', 'yoohw-support-portal' ); ?></option>
-				<?php foreach ( $this->statuses as $value => $label ) : ?>
-					<option value="<?php echo esc_attr( $value ); ?>" <?php selected( $this->filters['status'], $value ); ?>><?php echo esc_html( $label ); ?></option>
 				<?php endforeach; ?>
 			</select>
 			<?php submit_button( __( 'Filter', 'yoohw-support-portal' ), 'compact', 'filter_action', false ); ?>
@@ -225,5 +254,15 @@ class YoOhw_Support_Topics_List_Table extends WP_List_Table {
 				return YoOhw_Support_Date_Time::html( $item['created_at'] );
 		}
 		return '';
+	}
+
+	protected function handle_row_actions( $item, $column_name, $primary ): string {
+		if ( ! $this->can_manage || $column_name !== $primary ) {
+			return parent::handle_row_actions( $item, $column_name, $primary );
+		}
+		$trashed = ! empty( $item['trashed_at'] );
+		return $this->row_actions(
+			[ ( $trashed ? 'restore' : 'trash' ) => YoOhw_Support_Admin_Topics::trash_action_button( $item['id'], $trashed, false ) ]
+		);
 	}
 }

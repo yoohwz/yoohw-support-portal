@@ -88,7 +88,7 @@ class YoOhw_Support_Center {
             YoOhw_Protected_Attachments::init();
         }
         add_action( 'template_redirect', [ 'YoOhw_Support_Controller', 'handle_auth_submissions' ], 0 );
-        add_action( 'init', [ 'YoOhw_Support_Controller', 'handle_isolated_reply_submission' ], 0 );
+        add_action( 'init', [ 'YoOhw_Support_Controller', 'handle_isolated_reply_submission' ], 4 );
         add_action( 'login_form_rp', [ 'YoOhw_Support_Controller', 'redirect_wp_reset_password' ] );
         add_action( 'login_form_resetpass', [ 'YoOhw_Support_Controller', 'redirect_wp_reset_password' ] );
         add_filter( 'retrieve_password_message', [ 'YoOhw_Support_Controller', 'replace_reset_password_url' ], 20, 4 );

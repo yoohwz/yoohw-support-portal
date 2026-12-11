@@ -51,7 +51,7 @@ class YoOhw_Support_Admin_Topics {
 
 	public static function handle_bulk_action(): void {
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- The nonce is verified before processing this screen's POST.
-		if ( 'POST' !== ( $_SERVER['REQUEST_METHOD'] ?? '' ) || ! isset( $_POST['bulk_action'] ) ) {
+		if ( 'POST' !== ( $_SERVER['REQUEST_METHOD'] ?? '' ) || ( ! isset( $_POST['bulk_action'] ) && ! isset( $_POST['yoohw_row_action'] ) ) ) {
 			return;
 		}
 
@@ -68,66 +68,109 @@ class YoOhw_Support_Admin_Topics {
 		}
 
 		// phpcs:disable WordPress.Security.NonceVerification.Missing -- The POST nonce and capabilities were verified above.
-		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- Compared against an exact allowlist before use.
-		$control = $_POST['bulk_action'];
-		$field   = 'bottom' === $control ? 'action2' : 'action';
-		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Strict allowlist below.
-		$action  = isset( $_POST[ $field ] ) && is_string( $_POST[ $field ] ) ? wp_unslash( $_POST[ $field ] ) : '';
-		$targets = [ 'resolve' => 'resolved', 'reopen' => 'open' ];
-		if ( ! in_array( $control, [ 'top', 'bottom' ], true ) || ! isset( $targets[ $action ] ) ) {
-			wp_die( esc_html__( 'Select a valid bulk action.', 'yoohw-support-portal' ), '', [ 'response' => 400 ] );
-		}
-
-		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Each input is validated as a positive integer before the update.
-		$selection = isset( $_POST['topic_ids'] ) ? wp_unslash( $_POST['topic_ids'] ) : [];
-		$ids       = [];
-		if ( ! is_array( $selection ) || count( $selection ) > self::PER_PAGE ) {
-			wp_die( esc_html__( 'The topic selection is invalid.', 'yoohw-support-portal' ), '', [ 'response' => 400 ] );
-		}
-		foreach ( $selection as $value ) {
-			$id = is_string( $value ) ? filter_var( $value, FILTER_VALIDATE_INT, [ 'options' => [ 'min_range' => 1 ] ] ) : false;
-			if ( false === $id ) {
-				wp_die( esc_html__( 'The topic selection is invalid.', 'yoohw-support-portal' ), '', [ 'response' => 400 ] );
-			}
-			$ids[] = $id;
-		}
-
 		$redirect = [];
 		foreach ( [ 's', 'm', 'topic_category', 'topic_status', 'orderby', 'order', 'paged' ] as $key ) {
 			if ( isset( $_POST[ $key ] ) && is_string( $_POST[ $key ] ) ) {
 				$redirect[ $key ] = sanitize_text_field( wp_unslash( $_POST[ $key ] ) );
 			}
 		}
+		if ( isset( $_POST['yoohw_row_action'] ) ) {
+			// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Action and ID are checked against strict allowlists in handle_row_action().
+			$row_action = is_string( $_POST['yoohw_row_action'] ) ? wp_unslash( $_POST['yoohw_row_action'] ) : '';
+			// phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- Validated as a positive integer.
+			$topic_id = self::positive_id( $_POST['return_topic'] ?? '' );
+			[ $action, $count ] = self::handle_row_action( $row_action, $topic_id );
+			if ( $topic_id ) {
+				$redirect['topic_id'] = $topic_id;
+			}
+		} else {
+			// phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- Compared against an exact allowlist before use.
+			$control = $_POST['bulk_action'];
+			$field   = 'bottom' === $control ? 'action2' : 'action';
+			// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Strict allowlist below.
+			$action = isset( $_POST[ $field ] ) && is_string( $_POST[ $field ] ) ? wp_unslash( $_POST[ $field ] ) : '';
+			// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- All IDs are validated in update_selected_topics().
+			$selection = isset( $_POST['topic_ids'] ) ? wp_unslash( $_POST['topic_ids'] ) : [];
+			if ( ! in_array( $control, [ 'top', 'bottom' ], true ) || ! in_array( $action, [ 'resolve', 'reopen', 'trash', 'restore' ], true ) ) {
+				wp_die( esc_html__( 'Select a valid bulk action.', 'yoohw-support-portal' ), '', [ 'response' => 400 ] );
+			}
+			$count = self::update_selected_topics( $action, $selection );
+			if ( [] === $selection ) {
+				$action = 'empty';
+			}
+		}
 		// phpcs:enable WordPress.Security.NonceVerification.Missing
 
-		if ( ! $ids ) {
-			$redirect['yoohw_bulk_result'] = 'empty';
-		} else {
-			$count = YoOhw_Support_Database::update_topics_status( array_unique( $ids ), $targets[ $action ] );
-			$redirect['yoohw_bulk_result'] = false === $count ? 'error' : $action;
-			$redirect['yoohw_bulk_count']  = (int) $count;
-		}
-
+		$redirect['yoohw_bulk_result'] = false === $count ? 'error' : $action;
+		$redirect['yoohw_bulk_count']  = (int) $count;
 		wp_safe_redirect( self::page_url( $redirect ), 303 );
 		exit;
+	}
+
+	private static function positive_id( $value ): int {
+		return is_string( $value ) ? (int) filter_var( $value, FILTER_VALIDATE_INT, [ 'options' => [ 'min_range' => 1 ] ] ) : 0;
+	}
+
+	private static function update_selected_topics( string $action, $selection ) {
+		$ids = [];
+		if ( ! is_array( $selection ) || count( $selection ) > self::PER_PAGE ) {
+			wp_die( esc_html__( 'The topic selection is invalid.', 'yoohw-support-portal' ), '', [ 'response' => 400 ] );
+		}
+		foreach ( $selection as $value ) {
+			$id = self::positive_id( $value );
+			if ( ! $id ) {
+				wp_die( esc_html__( 'The topic selection is invalid.', 'yoohw-support-portal' ), '', [ 'response' => 400 ] );
+			}
+			$ids[] = $id;
+		}
+		if ( ! $ids ) {
+			return 0;
+		}
+
+		$ids = array_unique( $ids );
+		if ( 'trash' === $action || 'restore' === $action ) {
+			return YoOhw_Support_Database::update_topics_trash( $ids, 'trash' === $action );
+		}
+		return YoOhw_Support_Database::update_topics_status( $ids, 'resolve' === $action ? 'resolved' : 'open' );
+	}
+
+	private static function handle_row_action( string $request, int $topic_id ): array {
+		[ $action, $value ] = array_pad( explode( ':', $request, 2 ), 2, '' );
+		$id                 = self::positive_id( $value );
+		if ( ! $id || ! in_array( $action, [ 'trash', 'restore', 'trash_reply', 'restore_reply' ], true ) ) {
+			wp_die( esc_html__( 'Select a valid Trash action.', 'yoohw-support-portal' ), '', [ 'response' => 400 ] );
+		}
+		if ( 'trash_reply' === $action || 'restore_reply' === $action ) {
+			if ( ! $topic_id ) {
+				wp_die( esc_html__( 'The reply must belong to a topic.', 'yoohw-support-portal' ), '', [ 'response' => 400 ] );
+			}
+			return [ $action, YoOhw_Support_Database::update_reply_trash( $topic_id, $id, 'trash_reply' === $action ) ];
+		}
+
+		return [ $action, YoOhw_Support_Database::update_topics_trash( [ $id ], 'trash' === $action ) ];
 	}
 
 	public static function render_page(): void {
 		if ( ! YoOhw_Support_Settings::uses_isolated_storage() || ! current_user_can( YoOhw_Support_Capabilities::VIEW_ALL_TOPICS ) ) {
 			wp_die( esc_html__( 'You are not allowed to view support topics on this screen.', 'yoohw-support-portal' ), '', [ 'response' => 403 ] );
 		}
+		$can_manage = current_user_can( YoOhw_Support_Capabilities::MANAGE_TOPICS );
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only view routing.
+		if ( ! $can_manage && 'trash' === ( $_GET['topic_status'] ?? '' ) ) {
+			wp_die( esc_html__( 'You are not allowed to view the Trash.', 'yoohw-support-portal' ), '', [ 'response' => 403 ] );
+		}
 
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only navigation with capability checked above.
 		if ( isset( $_GET['topic_id'] ) ) {
 			// phpcs:ignore WordPress.Security.NonceVerification.Recommended,WordPress.Security.ValidatedSanitizedInput -- Validated as a positive integer, with no state change.
 			$topic_id = filter_var( $_GET['topic_id'], FILTER_VALIDATE_INT, [ 'options' => [ 'min_range' => 1 ] ] );
-			$topic    = $topic_id ? YoOhw_Support_Database::get_topic_by_id( $topic_id ) : null;
+			$topic    = $topic_id ? YoOhw_Support_Database::get_topic_by_id( $topic_id, $can_manage ) : null;
 
 			if ( ! $topic ) {
 				wp_die( esc_html__( 'Support topic not found.', 'yoohw-support-portal' ), '', [ 'response' => 404 ] );
 			}
 
-			self::render_topic( $topic );
+			self::render_topic( $topic, $can_manage );
 			return;
 		}
 
@@ -148,6 +191,7 @@ class YoOhw_Support_Admin_Topics {
 			<form method="get" action="<?php echo esc_url( admin_url( 'admin.php' ) ); ?>">
 				<input type="hidden" name="page" value="<?php echo esc_attr( self::PAGE_SLUG ); ?>">
 				<?php self::render_bulk_notice(); ?>
+				<?php $table->views(); ?>
 				<?php $table->render_search(); ?>
 				<?php $table->display(); ?>
 			</form>
@@ -175,13 +219,29 @@ class YoOhw_Support_Admin_Topics {
 					$message = sprintf( _n( '%s topic reopened.', '%s topics reopened.', $count, 'yoohw-support-portal' ), number_format_i18n( $count ) );
 				}
 				break;
+			case 'trash':
+				/* translators: %s: Number of trashed topics. */
+				$message = $count ? sprintf( _n( '%s topic moved to Trash.', '%s topics moved to Trash.', $count, 'yoohw-support-portal' ), number_format_i18n( $count ) )
+					: __( 'No topics were moved to Trash.', 'yoohw-support-portal' );
+				break;
+			case 'restore':
+				/* translators: %s: Number of restored topics. */
+				$message = $count ? sprintf( _n( '%s topic restored.', '%s topics restored.', $count, 'yoohw-support-portal' ), number_format_i18n( $count ) )
+					: __( 'No topics were restored.', 'yoohw-support-portal' );
+				break;
+			case 'trash_reply':
+				$message = $count ? __( 'Reply moved to Trash.', 'yoohw-support-portal' ) : __( 'No reply was moved to Trash.', 'yoohw-support-portal' );
+				break;
+			case 'restore_reply':
+				$message = $count ? __( 'Reply restored.', 'yoohw-support-portal' ) : __( 'No reply was restored.', 'yoohw-support-portal' );
+				break;
 			case 'empty':
 				$class   = 'notice-warning';
 				$message = __( 'Select at least one topic.', 'yoohw-support-portal' );
 				break;
 			case 'error':
 				$class   = 'notice-error';
-				$message = __( 'The topic statuses could not be updated.', 'yoohw-support-portal' );
+				$message = __( 'The selected items could not be updated.', 'yoohw-support-portal' );
 				break;
 			default:
 				return;
@@ -190,13 +250,29 @@ class YoOhw_Support_Admin_Topics {
 		printf( '<div class="notice inline %1$s"><p>%2$s</p></div>', esc_attr( $class ), esc_html( $message ) );
 	}
 
-	private static function render_topic( array $topic ): void {
-		$replies = YoOhw_Support_Database::get_replies( $topic['id'] );
+	private static function render_topic( array $topic, bool $can_manage ): void {
+		$trashed = ! empty( $topic['trashed_at'] );
+		$replies = YoOhw_Support_Database::get_replies( $topic['id'], $can_manage );
 		?>
 		<div class="wrap">
 			<p><a href="<?php echo esc_url( self::page_url() ); ?>"><?php esc_html_e( 'Back to Support Topics', 'yoohw-support-portal' ); ?></a></p>
 			<h1><?php echo esc_html( $topic['title'] ); ?></h1>
-			<p><a class="button button-primary" href="<?php echo esc_url( YoOhw_Support_Router::topic_url_by_key( $topic['public_key'] ) ); ?>"><?php esc_html_e( 'Open on portal', 'yoohw-support-portal' ); ?></a></p>
+			<?php self::render_bulk_notice(); ?>
+			<?php if ( $can_manage ) : ?>
+				<form method="post" action="<?php echo esc_url( self::page_url() ); ?>">
+					<?php wp_nonce_field( 'bulk-yoohw-support-topics' ); ?>
+					<input type="hidden" name="return_topic" value="<?php echo esc_attr( $topic['id'] ); ?>">
+			<?php endif; ?>
+			<p>
+				<?php if ( $trashed ) : ?>
+					<span><?php esc_html_e( 'This topic is in Trash.', 'yoohw-support-portal' ); ?></span>
+				<?php else : ?>
+					<a class="button button-primary" href="<?php echo esc_url( YoOhw_Support_Router::topic_url_by_key( $topic['public_key'] ) ); ?>"><?php esc_html_e( 'Open on portal', 'yoohw-support-portal' ); ?></a>
+				<?php endif; ?>
+				<?php if ( $can_manage ) : ?>
+					<?php echo self::trash_action_button( $topic['id'], $trashed, false ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Button output is escaped. ?>
+				<?php endif; ?>
+			</p>
 			<div class="card">
 				<?php self::render_message( $topic ); ?>
 			</div>
@@ -207,10 +283,35 @@ class YoOhw_Support_Admin_Topics {
 			<?php foreach ( $replies as $reply ) : ?>
 				<article class="card">
 					<?php self::render_message( $reply ); ?>
+					<?php if ( ! empty( $reply['trashed_at'] ) ) : ?>
+						<p><?php esc_html_e( 'This reply is in Trash.', 'yoohw-support-portal' ); ?></p>
+					<?php endif; ?>
+					<?php if ( $can_manage && ! $trashed ) : ?>
+						<?php echo self::trash_action_button( $reply['id'], ! empty( $reply['trashed_at'] ), true ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Button output is escaped. ?>
+					<?php endif; ?>
 				</article>
 			<?php endforeach; ?>
+			<?php if ( $can_manage ) : ?>
+				</form>
+			<?php endif; ?>
 		</div>
 		<?php
+	}
+
+	public static function trash_action_button( int $id, bool $trashed, bool $reply ): string {
+		$action = $trashed ? 'restore' : 'trash';
+		if ( $reply ) {
+			$action .= '_reply';
+		}
+		$label = $trashed ? __( 'Restore', 'yoohw-support-portal' ) : ( $reply ? __( 'Trash', 'yoohw-support-portal' ) : __( 'Move to Trash', 'yoohw-support-portal' ) );
+		$class = $trashed ? 'button-link' : 'button-link button-link-delete';
+		return sprintf(
+			'<button type="submit" name="yoohw_row_action" value="%1$s" class="%2$s" formmethod="post" formaction="%3$s">%4$s</button>',
+			esc_attr( $action . ':' . $id ),
+			esc_attr( $class ),
+			esc_url( self::page_url() ),
+			esc_html( $label )
+		);
 	}
 
 	private static function sender_name( int $user_id ): string {
