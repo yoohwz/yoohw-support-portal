@@ -10,6 +10,33 @@ class YoOhw_Support_Admin_Topics {
 	const PAGE_SLUG = 'yoohw-support-topics';
 	const PER_PAGE  = 20;
 
+	private static function menu_icon(): string {
+		// Filled outlines allow the legacy WordPress SVG painter to recolor the icon.
+		$svg = <<<'SVG'
+		<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="#a7aaad">
+			<path d="M5.25 12V5.25A.75 .75 0 0 1 6 4.5h12a.75 .75 0 0 1 .75 .75V12h-1.5V6H6.75v6z M8.75 8h6.5v1.5h-6.5z"/>
+			<path fill-rule="evenodd" d="
+				M4 11.25h5.25a.75 .75 0 0 1 .681.436l.949 2.064h2.24l.949-2.064a.75 .75 0 0 1 .681-.436H20a.75 .75 0 0 1 .75 .75v5.25a2.5 2.5 0 0 1-2.5 2.5H5.75a2.5 2.5 0 0 1-2.5-2.5V12a.75 .75 0 0 1 .75-.75z
+				M4.75 12.75h4.02l.949 2.064a.75 .75 0 0 0 .681.436h3.2a.75 .75 0 0 0 .681-.436l.949-2.064h4.02v4.5a1 1 0 0 1-1 1H5.75a1 1 0 0 1-1-1z"/>
+		</svg>
+		SVG;
+
+		if ( function_exists( 'wp_is_valid_icon_name' )
+			&& function_exists( 'wp_register_icon_collection' )
+			&& function_exists( 'wp_register_icon' ) ) {
+			$collection = 'yoohw-support-portal';
+			$icon_name  = $collection . '/support-inbox';
+			$label      = __( 'Support Topics', 'yoohw-support-portal' );
+
+			if ( wp_register_icon_collection( $collection, [ 'label' => $label, 'public' => false ] )
+				&& wp_register_icon( $icon_name, [ 'label' => $label, 'content' => $svg ] ) ) {
+				return $icon_name;
+			}
+		}
+
+		return 'data:image/svg+xml;base64,' . base64_encode( $svg );
+	}
+
 	public static function register_menu(): void {
 		add_menu_page(
 			__( 'Support Topics', 'yoohw-support-portal' ),
@@ -17,7 +44,7 @@ class YoOhw_Support_Admin_Topics {
 			YoOhw_Support_Capabilities::VIEW_ALL_TOPICS,
 			self::PAGE_SLUG,
 			[ __CLASS__, 'render_page' ],
-			'dashicons-sos'
+			self::menu_icon()
 		);
 	}
 
