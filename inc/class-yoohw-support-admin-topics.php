@@ -21,7 +21,9 @@ class YoOhw_Support_Admin_Topics {
 		</svg>
 		SVG;
 
-		if ( function_exists( 'wp_is_valid_icon_name' ) ) {
+		if ( function_exists( 'wp_is_valid_icon_name' )
+			&& function_exists( 'wp_register_icon_collection' )
+			&& function_exists( 'wp_register_icon' ) ) {
 			$collection = 'yoohw-support-portal';
 			$icon_name  = $collection . '/support-inbox';
 			$label      = __( 'Support Topics', 'yoohw-support-portal' );
