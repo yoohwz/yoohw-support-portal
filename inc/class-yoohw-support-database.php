@@ -13,7 +13,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 // phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- This repository class owns dedicated, prefix-derived tables; live support data is not safely cacheable.
 class YoOhw_Support_Database {
 
-	const VERSION        = '2';
+	const VERSION        = '3';
 	const VERSION_OPTION = 'yoohw_support_database_version';
 
 	public static function topics_table(): string {
@@ -48,6 +48,10 @@ class YoOhw_Support_Database {
 		}
 	}
 
+	private static function schema_is_ready(): bool {
+		return self::VERSION === (string) get_option( self::VERSION_OPTION, '' ) && self::tables_exist();
+	}
+
 	public static function install(): void {
 		global $wpdb;
 
@@ -67,6 +71,7 @@ class YoOhw_Support_Database {
 				slug varchar(200) NOT NULL,
 				content longtext NOT NULL,
 				status varchar(20) NOT NULL DEFAULT 'open',
+				trashed_at datetime DEFAULT NULL,
 				attachment_ids longtext NULL,
 				created_at datetime NOT NULL,
 				updated_at datetime NOT NULL,
@@ -86,6 +91,7 @@ class YoOhw_Support_Database {
 				author_id bigint(20) unsigned NOT NULL,
 				content longtext NOT NULL,
 				attachment_ids longtext NULL,
+				trashed_at datetime DEFAULT NULL,
 				created_at datetime NOT NULL,
 				updated_at datetime NOT NULL,
 				PRIMARY KEY  (id),
@@ -95,8 +101,12 @@ class YoOhw_Support_Database {
 			) {$charset_collate};"
 		);
 
-		if ( self::tables_exist() ) {
-			self::backfill_public_keys();
+		if ( self::tables_exist()
+			&& 'trashed_at' === $wpdb->get_var( 'SHOW COLUMNS FROM ' . esc_sql( $topics_table ) . " WHERE Field = 'trashed_at'" )
+			&& 'trashed_at' === $wpdb->get_var( 'SHOW COLUMNS FROM ' . esc_sql( $replies_table ) . " WHERE Field = 'trashed_at'" ) ) {
+			if ( version_compare( (string) get_option( self::VERSION_OPTION, '0' ), '2', '<' ) ) {
+				self::backfill_public_keys();
+			}
 			update_option( self::VERSION_OPTION, self::VERSION, false );
 		}
 	}
@@ -104,7 +114,7 @@ class YoOhw_Support_Database {
 	public static function create_topic( array $data ) {
 		global $wpdb;
 
-		if ( ! self::tables_exist() ) {
+		if ( ! self::schema_is_ready() ) {
 			return new WP_Error( 'yoohw_support_tables_missing', __( 'The isolated support tables are not available.', 'yoohw-support-portal' ) );
 		}
 
@@ -139,13 +149,17 @@ class YoOhw_Support_Database {
 	public static function update_topic_attachments( int $topic_id, array $attachment_ids ): bool {
 		global $wpdb;
 
+		if ( ! self::schema_is_ready() ) {
+			return false;
+		}
+
 		return false !== $wpdb->update(
 			self::topics_table(),
 			[
 				'attachment_ids' => wp_json_encode( array_values( array_filter( array_map( 'absint', $attachment_ids ) ) ) ),
 				'updated_at'     => current_time( 'mysql', true ),
 			],
-			[ 'id' => absint( $topic_id ) ],
+			[ 'id' => absint( $topic_id ), 'trashed_at' => null ],
 			[ '%s', '%s' ],
 			[ '%d' ]
 		);
@@ -153,6 +167,10 @@ class YoOhw_Support_Database {
 
 	public static function update_topic_status( int $topic_id, string $status ): bool {
 		global $wpdb;
+
+		if ( ! self::schema_is_ready() ) {
+			return false;
+		}
 
 		$status = in_array( $status, [ 'open', 'resolved' ], true ) ? $status : 'open';
 
@@ -162,34 +180,93 @@ class YoOhw_Support_Database {
 				'status'     => $status,
 				'updated_at' => current_time( 'mysql', true ),
 			],
-			[ 'id' => absint( $topic_id ) ],
+			[ 'id' => absint( $topic_id ), 'trashed_at' => null ],
 			[ '%s', '%s' ],
 			[ '%d' ]
 		);
 	}
 
+	/** @return int|false Number of changed topics, or false on failure. */
+	public static function update_topics_status( array $topic_ids, string $status ) {
+		global $wpdb;
+
+		if ( ! $topic_ids || ! in_array( $status, [ 'open', 'resolved' ], true ) || ! self::schema_is_ready() ) {
+			return false;
+		}
+
+		$table        = esc_sql( self::topics_table() );
+		$placeholders = implode( ', ', array_fill( 0, count( $topic_ids ), '%d' ) );
+		$previous     = 'resolved' === $status ? 'open' : 'resolved';
+		$values       = array_merge( [ $status, current_time( 'mysql', true ), $previous ], $topic_ids );
+		$sql          = "UPDATE {$table} SET status = %s, updated_at = %s WHERE trashed_at IS NULL AND status = %s AND id IN ({$placeholders})";
+
+		// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- The table is escaped, the ID list is generated placeholders, and all values are prepared.
+		return $wpdb->query( $wpdb->prepare( $sql, $values ) );
+	}
+
+	/** @return int|false Number of changed topics, or false on failure. */
+	public static function update_topics_trash( array $topic_ids, bool $trash ) {
+		global $wpdb;
+
+		if ( ! $topic_ids || ! self::schema_is_ready() ) {
+			return false;
+		}
+
+		$table        = esc_sql( self::topics_table() );
+		$placeholders = implode( ', ', array_fill( 0, count( $topic_ids ), '%d' ) );
+		$condition    = $trash ? 'IS NULL' : 'IS NOT NULL';
+		$value        = $trash ? '%s' : 'NULL';
+		$values       = $trash ? array_merge( [ current_time( 'mysql', true ) ], $topic_ids ) : $topic_ids;
+		$sql          = "UPDATE {$table} SET trashed_at = {$value} WHERE trashed_at {$condition} AND id IN ({$placeholders})";
+
+		// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Fixed conditions and generated placeholders; all values are prepared.
+		return $wpdb->query( $wpdb->prepare( $sql, $values ) );
+	}
+
+	/** @return int|false Number of changed replies, or false on failure. */
+	public static function update_reply_trash( int $topic_id, int $reply_id, bool $trash ) {
+		global $wpdb;
+
+		if ( ! self::schema_is_ready() ) {
+			return false;
+		}
+
+		$topics    = esc_sql( self::topics_table() );
+		$replies   = esc_sql( self::replies_table() );
+		$condition = $trash ? 'IS NULL' : 'IS NOT NULL';
+		$value     = $trash ? '%s' : 'NULL';
+		$values    = $trash ? [ current_time( 'mysql', true ), $topic_id, $reply_id ] : [ $topic_id, $reply_id ];
+		$sql       = "UPDATE {$replies} AS r INNER JOIN {$topics} AS t ON r.topic_id = t.id
+			SET r.trashed_at = {$value} WHERE t.trashed_at IS NULL AND r.topic_id = %d AND r.id = %d AND r.trashed_at {$condition}";
+
+		// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- The table names are escaped, conditions are fixed, and all values are prepared.
+		return $wpdb->query( $wpdb->prepare( $sql, $values ) );
+	}
+
 	public static function create_reply( array $data ) {
 		global $wpdb;
 
-		if ( ! self::tables_exist() ) {
+		if ( ! self::schema_is_ready() ) {
 			return new WP_Error( 'yoohw_support_tables_missing', __( 'The isolated support tables are not available.', 'yoohw-support-portal' ) );
 		}
 
-		$now    = current_time( 'mysql', true );
-		$insert = $wpdb->insert(
-			self::replies_table(),
-			[
-				'topic_id'       => absint( $data['topic_id'] ?? 0 ),
-				'author_id'      => absint( $data['author_id'] ?? 0 ),
-				'content'        => wp_kses_post( (string) ( $data['content'] ?? '' ) ),
-				'attachment_ids' => wp_json_encode( [] ),
-				'created_at'     => $now,
-				'updated_at'     => $now,
-			],
-			[ '%d', '%d', '%s', '%s', '%s', '%s' ]
+		$now     = current_time( 'mysql', true );
+		$topics  = esc_sql( self::topics_table() );
+		$replies = esc_sql( self::replies_table() );
+		$insert  = $wpdb->query(
+			$wpdb->prepare(
+				"INSERT INTO {$replies} (topic_id, author_id, content, attachment_ids, created_at, updated_at)
+				SELECT id, %d, %s, %s, %s, %s FROM {$topics} WHERE id = %d AND trashed_at IS NULL",
+				absint( $data['author_id'] ?? 0 ),
+				wp_kses_post( (string) ( $data['content'] ?? '' ) ),
+				wp_json_encode( [] ),
+				$now,
+				$now,
+				absint( $data['topic_id'] ?? 0 )
+			)
 		);
 
-		if ( false === $insert ) {
+		if ( 1 !== $insert ) {
 			return new WP_Error( 'yoohw_support_reply_insert_failed', __( 'The reply could not be created.', 'yoohw-support-portal' ) );
 		}
 
@@ -199,45 +276,48 @@ class YoOhw_Support_Database {
 	public static function get_topic( $key ): ?array {
 		global $wpdb;
 
-		if ( ! self::tables_exist() ) {
+		if ( ! self::schema_is_ready() ) {
 			return null;
 		}
 
 		$table = esc_sql( self::topics_table() );
 		$row   = $wpdb->get_row(
-			$wpdb->prepare( "SELECT * FROM {$table} WHERE public_key = %s LIMIT 1", sanitize_text_field( (string) $key ) ),
+			$wpdb->prepare( "SELECT * FROM {$table} WHERE public_key = %s AND trashed_at IS NULL LIMIT 1", sanitize_text_field( (string) $key ) ),
 			ARRAY_A
 		);
 
 		return is_array( $row ) ? self::prepare_topic( $row ) : null;
 	}
 
-	public static function get_topic_by_id( int $topic_id ): ?array {
+	public static function get_topic_by_id( int $topic_id, bool $include_trashed = false ): ?array {
 		global $wpdb;
 
-		if ( ! self::tables_exist() ) {
+		if ( ! self::schema_is_ready() ) {
 			return null;
 		}
 
-		$table = esc_sql( self::topics_table() );
-		$row   = $wpdb->get_row(
-			$wpdb->prepare( "SELECT * FROM {$table} WHERE id = %d LIMIT 1", absint( $topic_id ) ),
+		$table     = esc_sql( self::topics_table() );
+		$condition = $include_trashed ? '' : 'AND trashed_at IS NULL';
+		$row       = $wpdb->get_row(
+			$wpdb->prepare( "SELECT * FROM {$table} WHERE id = %d {$condition} LIMIT 1", absint( $topic_id ) ),
 			ARRAY_A
 		);
 
 		return is_array( $row ) ? self::prepare_topic( $row ) : null;
 	}
 
-	public static function get_replies( int $topic_id ): array {
+	public static function get_replies( int $topic_id, bool $include_trashed = false ): array {
 		global $wpdb;
 
-		if ( ! self::tables_exist() ) {
+		if ( ! self::schema_is_ready() ) {
 			return [];
 		}
 
-		$table = esc_sql( self::replies_table() );
-		$rows  = $wpdb->get_results(
-			$wpdb->prepare( "SELECT * FROM {$table} WHERE topic_id = %d ORDER BY created_at ASC, id ASC", absint( $topic_id ) ),
+		$topics    = esc_sql( self::topics_table() );
+		$replies   = esc_sql( self::replies_table() );
+		$condition = $include_trashed ? '' : 'AND r.trashed_at IS NULL AND t.trashed_at IS NULL';
+		$rows      = $wpdb->get_results(
+			$wpdb->prepare( "SELECT r.* FROM {$replies} AS r INNER JOIN {$topics} AS t ON t.id = r.topic_id WHERE r.topic_id = %d {$condition} ORDER BY r.created_at ASC, r.id ASC", absint( $topic_id ) ),
 			ARRAY_A
 		);
 
@@ -247,7 +327,7 @@ class YoOhw_Support_Database {
 	public static function query_topics( array $args = [] ): array {
 		global $wpdb;
 
-		if ( ! self::tables_exist() ) {
+		if ( ! self::schema_is_ready() ) {
 			return [
 				'items'     => [],
 				'total'     => 0,
@@ -256,17 +336,22 @@ class YoOhw_Support_Database {
 		}
 
 		$defaults = [
-			'page'        => 1,
-			'per_page'    => 8,
-			'search'      => '',
-			'category_id' => 0,
-			'status'      => '',
-			'author_ids'  => [],
-			'author_id'   => 0,
+			'page'            => 1,
+			'per_page'        => 8,
+			'search'          => '',
+			'category_id'     => 0,
+			'status'          => '',
+			'author_ids'      => [],
+			'author_id'       => 0,
+			'created_from'    => '',
+			'created_before'  => '',
+			'orderby'         => 'updated',
+			'order'           => 'desc',
+			'trashed'         => false,
 		];
 		$args     = wp_parse_args( $args, $defaults );
-		$where    = [ '1 = %d' ];
-		$values   = [ 1 ];
+		$where    = [ $args['trashed'] ? 'trashed_at IS NOT NULL' : 'trashed_at IS NULL' ];
+		$values   = [];
 
 		if ( '' !== $args['search'] ) {
 			$like     = '%' . $wpdb->esc_like( (string) $args['search'] ) . '%';
@@ -285,6 +370,16 @@ class YoOhw_Support_Database {
 			$values[] = sanitize_key( (string) $args['status'] );
 		}
 
+		if ( '' !== $args['created_from'] ) {
+			$where[]  = 'created_at >= %s';
+			$values[] = $args['created_from'];
+		}
+
+		if ( '' !== $args['created_before'] ) {
+			$where[]  = 'created_at < %s';
+			$values[] = $args['created_before'];
+		}
+
 		if ( absint( $args['author_id'] ) ) {
 			$where[]  = 'author_id = %d';
 			$values[] = absint( $args['author_id'] );
@@ -301,11 +396,14 @@ class YoOhw_Support_Database {
 		$table     = esc_sql( self::topics_table() );
 		$count_sql = "SELECT COUNT(*) FROM {$table} WHERE {$where_sql}";
 		// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table is escaped, clauses are fixed, and values use placeholders.
-		$total     = (int) $wpdb->get_var( $wpdb->prepare( $count_sql, $values ) );
+		$total     = (int) $wpdb->get_var( $values ? $wpdb->prepare( $count_sql, $values ) : $count_sql );
 		$per_page  = max( 1, min( 100, absint( $args['per_page'] ) ) );
 		$page      = max( 1, absint( $args['page'] ) );
 		$offset    = ( $page - 1 ) * $per_page;
-		$list_sql  = "SELECT * FROM {$table} WHERE {$where_sql} ORDER BY updated_at DESC, id DESC LIMIT %d OFFSET %d";
+		$columns   = [ 'title' => 'title', 'created' => 'created_at', 'updated' => 'updated_at' ];
+		$orderby   = is_string( $args['orderby'] ) ? ( $columns[ $args['orderby'] ] ?? 'updated_at' ) : 'updated_at';
+		$order     = 'asc' === $args['order'] ? 'ASC' : 'DESC';
+		$list_sql  = "SELECT * FROM {$table} WHERE {$where_sql} ORDER BY {$orderby} {$order}, id {$order} LIMIT %d OFFSET %d";
 		$list_args = array_merge( $values, [ $per_page, $offset ] );
 		// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table is escaped, clauses are fixed, and values use placeholders.
 		$rows      = $wpdb->get_results( $wpdb->prepare( $list_sql, $list_args ), ARRAY_A );
@@ -317,17 +415,66 @@ class YoOhw_Support_Database {
 		];
 	}
 
+	/** Available topic months in the site timezone, where the list dates are displayed. */
+	public static function topic_creation_months( bool $trashed = false ): array {
+		global $wpdb;
+
+		if ( ! self::schema_is_ready() ) {
+			return [];
+		}
+
+		$table     = esc_sql( self::topics_table() );
+		$condition = $trashed ? 'IS NOT NULL' : 'IS NULL';
+		// Group by UTC day so the first and last timestamp capture both sides of each local midnight.
+		$days   = $wpdb->get_results( "SELECT MIN(created_at) AS first_topic, MAX(created_at) AS last_topic FROM {$table} WHERE trashed_at {$condition} GROUP BY DATE(created_at)", ARRAY_A );
+		$months = [];
+		foreach ( (array) $days as $day ) {
+			foreach ( $day as $utc ) {
+				$month = get_date_from_gmt( $utc, 'Ym' );
+				if ( preg_match( '/^[1-9]\d{3}(0[1-9]|1[0-2])$/D', $month ) ) {
+					$months[ $month ] = $month;
+				}
+			}
+		}
+		krsort( $months );
+		return array_values( $months );
+	}
+
+	public static function topic_status_counts( bool $include_trash = false ): array {
+		global $wpdb;
+
+		$counts = [ 'all' => 0, 'open' => 0, 'resolved' => 0, 'trash' => 0 ];
+		if ( ! self::schema_is_ready() ) {
+			return $counts;
+		}
+
+		$table     = esc_sql( self::topics_table() );
+		$condition = $include_trash ? '' : 'WHERE trashed_at IS NULL';
+		$rows      = $wpdb->get_results( "SELECT CASE WHEN trashed_at IS NULL THEN status ELSE 'trash' END AS topic_status, COUNT(*) AS total FROM {$table} {$condition} GROUP BY topic_status", ARRAY_A );
+		foreach ( (array) $rows as $row ) {
+			$count = (int) $row['total'];
+			if ( 'all' !== $row['topic_status'] && isset( $counts[ $row['topic_status'] ] ) ) {
+				$counts[ $row['topic_status'] ] = $count;
+			}
+			if ( 'trash' !== $row['topic_status'] ) {
+				$counts['all'] += $count;
+			}
+		}
+		return $counts;
+	}
+
 	public static function count_replies( int $topic_id ): int {
 		global $wpdb;
 
-		if ( ! self::tables_exist() ) {
+		if ( ! self::schema_is_ready() ) {
 			return 0;
 		}
 
-		$table = esc_sql( self::replies_table() );
+		$topics  = esc_sql( self::topics_table() );
+		$replies = esc_sql( self::replies_table() );
 
 		return (int) $wpdb->get_var(
-			$wpdb->prepare( "SELECT COUNT(*) FROM {$table} WHERE topic_id = %d", absint( $topic_id ) )
+			$wpdb->prepare( "SELECT COUNT(*) FROM {$replies} AS r INNER JOIN {$topics} AS t ON t.id = r.topic_id WHERE r.topic_id = %d AND r.trashed_at IS NULL AND t.trashed_at IS NULL", absint( $topic_id ) )
 		);
 	}
 
