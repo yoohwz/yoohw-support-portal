@@ -94,14 +94,35 @@ $labels      = YoOhw_Support_Settings::reply_side_labels();
 
 <section class="yoohw-panel yoohw-reply-form-panel">
 	<?php if ( ! $is_resolved ) : ?>
-		<form class="yoohw-form yoohw-reply-form" method="post">
-			<?php wp_nonce_field( 'yoohw_isolated_reply', 'yoohw_isolated_reply_nonce' ); ?>
-			<input type="hidden" name="yoohw_isolated_reply" value="1">
-			<input type="hidden" name="topic_id" value="<?php echo esc_attr( $topic['id'] ); ?>">
-			<div class="yoohw-reply-form-header"><span class="yoohw-reply-form-icon"><?php YoOhw_Support_Icons::output( 'message-square' ); ?></span><div><p class="yoohw-kicker"><?php esc_html_e( 'Conversation', 'yoohw-support-portal' ); ?></p><h2><?php esc_html_e( 'Add a reply', 'yoohw-support-portal' ); ?></h2></div></div>
-			<?php wp_editor( '', 'comment', YoOhw_Support_Composer::editor_settings( 'comment' ) ); ?>
-			<div class="form-submit yoohw-reply-submit-row"><button type="submit" class="yoohw-button yoohw-button-primary"><?php YoOhw_Support_Icons::output( 'send' ); ?><span><?php esc_html_e( 'Submit reply', 'yoohw-support-portal' ); ?></span></button></div>
-		</form>
+		<div class="yoohw-reply-form-content">
+			<div class="yoohw-reply-form-header">
+				<span class="yoohw-reply-form-icon"><?php YoOhw_Support_Icons::output( 'message-square' ); ?></span>
+				<div>
+					<p class="yoohw-kicker"><?php esc_html_e( 'Conversation', 'yoohw-support-portal' ); ?></p>
+					<h2 class="yoohw-form-title"><?php esc_html_e( 'Add a reply', 'yoohw-support-portal' ); ?></h2>
+				</div>
+			</div>
+			<form class="yoohw-form yoohw-reply-form" method="post" data-yoohw-form="reply">
+				<?php wp_nonce_field( 'yoohw_isolated_reply', 'yoohw_isolated_reply_nonce' ); ?>
+				<input type="hidden" name="yoohw_isolated_reply" value="1">
+				<input type="hidden" name="topic_id" value="<?php echo esc_attr( $topic['id'] ); ?>">
+				<div class="yoohw-reply-editor-field">
+					<label class="yoohw-reply-field-label" for="comment">
+						<?php YoOhw_Support_Icons::output( 'message-square' ); ?>
+						<?php esc_html_e( 'Message', 'yoohw-support-portal' ); ?>
+					</label>
+					<div class="yoohw-reply-editor-shell">
+						<?php wp_editor( '', 'comment', YoOhw_Support_Composer::editor_settings( 'comment' ) ); ?>
+					</div>
+				</div>
+				<div class="form-submit yoohw-reply-submit-row">
+					<button type="submit" class="yoohw-button yoohw-button-primary yoohw-reply-submit">
+						<?php YoOhw_Support_Icons::output( 'send' ); ?>
+						<span><?php esc_html_e( 'Submit reply', 'yoohw-support-portal' ); ?></span>
+					</button>
+				</div>
+			</form>
+		</div>
 	<?php else : ?>
 		<div class="yoohw-empty-state yoohw-empty-state-compact"><p><?php esc_html_e( 'This topic is resolved and replies are closed.', 'yoohw-support-portal' ); ?></p></div>
 	<?php endif; ?>
