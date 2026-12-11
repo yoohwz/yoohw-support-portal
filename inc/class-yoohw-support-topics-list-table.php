@@ -78,7 +78,7 @@ class YoOhw_Support_Topics_List_Table extends WP_List_Table {
 			$links[ $view ] = [
 				'url'     => add_query_arg(
 					[
-						's'              => $this->filters['search'],
+						's'              => rawurlencode( $this->filters['search'] ),
 						'm'              => $this->filters['month'],
 						'topic_category' => $this->filters['category'],
 						'topic_status'   => $status,
@@ -201,6 +201,7 @@ class YoOhw_Support_Topics_List_Table extends WP_List_Table {
 		<input type="hidden" name="orderby" value="<?php echo esc_attr( $this->filters['orderby'] ); ?>">
 		<input type="hidden" name="order" value="<?php echo esc_attr( $this->filters['order'] ); ?>">
 		<input type="hidden" name="topic_status" value="<?php echo esc_attr( $this->filters['status'] ); ?>">
+		<input type="hidden" name="current_paged" value="<?php echo esc_attr( $this->page_number ); ?>">
 		<?php
 	}
 

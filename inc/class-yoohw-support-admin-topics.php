@@ -46,18 +46,26 @@ class YoOhw_Support_Admin_Topics {
 			[ __CLASS__, 'render_page' ],
 			self::menu_icon()
 		);
-		add_action( 'load-' . get_plugin_page_hookname( self::PAGE_SLUG, '' ), [ __CLASS__, 'handle_bulk_action' ] );
+		add_action( 'load-' . get_plugin_page_hookname( self::PAGE_SLUG, '' ), [ __CLASS__, 'handle_form_submission' ] );
 	}
 
-	public static function handle_bulk_action(): void {
-		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- The nonce is verified before processing this screen's POST.
-		if ( 'POST' !== ( $_SERVER['REQUEST_METHOD'] ?? '' ) || ( ! isset( $_POST['bulk_action'] ) && ! isset( $_POST['yoohw_row_action'] ) ) ) {
+	public static function handle_form_submission(): void {
+		if ( 'POST' !== ( $_SERVER['REQUEST_METHOD'] ?? '' ) ) {
 			return;
 		}
 
-		if ( ! YoOhw_Support_Settings::uses_isolated_storage()
-			|| ! current_user_can( YoOhw_Support_Capabilities::VIEW_ALL_TOPICS )
-			|| ! current_user_can( YoOhw_Support_Capabilities::MANAGE_TOPICS ) ) {
+		if ( ! YoOhw_Support_Settings::uses_isolated_storage() || ! current_user_can( YoOhw_Support_Capabilities::VIEW_ALL_TOPICS ) ) {
+			wp_die( esc_html__( 'You are not allowed to view support topics on this screen.', 'yoohw-support-portal' ), '', [ 'response' => 403 ] );
+		}
+
+		$redirect = self::posted_list_args();
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Search and paging redirect without changing state.
+		if ( ! isset( $_POST['bulk_action'] ) && ! isset( $_POST['yoohw_row_action'] ) ) {
+			wp_safe_redirect( self::page_url( $redirect ), 303 );
+			exit;
+		}
+
+		if ( ! current_user_can( YoOhw_Support_Capabilities::MANAGE_TOPICS ) ) {
 			wp_die( esc_html__( 'You are not allowed to manage support topics.', 'yoohw-support-portal' ), '', [ 'response' => 403 ] );
 		}
 
@@ -68,12 +76,6 @@ class YoOhw_Support_Admin_Topics {
 		}
 
 		// phpcs:disable WordPress.Security.NonceVerification.Missing -- The POST nonce and capabilities were verified above.
-		$redirect = [];
-		foreach ( [ 's', 'm', 'topic_category', 'topic_status', 'orderby', 'order', 'paged' ] as $key ) {
-			if ( isset( $_POST[ $key ] ) && is_string( $_POST[ $key ] ) ) {
-				$redirect[ $key ] = sanitize_text_field( wp_unslash( $_POST[ $key ] ) );
-			}
-		}
 		if ( isset( $_POST['yoohw_row_action'] ) ) {
 			// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Action and ID are checked against strict allowlists in handle_row_action().
 			$row_action = is_string( $_POST['yoohw_row_action'] ) ? wp_unslash( $_POST['yoohw_row_action'] ) : '';
@@ -105,6 +107,25 @@ class YoOhw_Support_Admin_Topics {
 		$redirect['yoohw_bulk_count']  = (int) $count;
 		wp_safe_redirect( self::page_url( $redirect ), 303 );
 		exit;
+	}
+
+	private static function posted_list_args(): array {
+		// phpcs:disable WordPress.Security.NonceVerification.Missing -- List parameters only affect the redirect, never a write.
+		$query = [];
+		foreach ( [ 's', 'm', 'topic_category', 'topic_status', 'orderby', 'order' ] as $key ) {
+			if ( isset( $_POST[ $key ] ) && is_string( $_POST[ $key ] ) ) {
+				$query[ $key ] = rawurlencode( sanitize_text_field( wp_unslash( $_POST[ $key ] ) ) );
+			}
+		}
+		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- Both page inputs are validated as positive integers.
+		$page = self::positive_id( $_POST['paged'] ?? '' );
+		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- Both page inputs are validated as positive integers.
+		$current = self::positive_id( $_POST['current_paged'] ?? '' );
+		if ( $page && ( $page !== $current || ( ! isset( $_POST['filter_action'] ) && ! isset( $_POST['search_topics'] ) ) ) ) {
+			$query['paged'] = $page;
+		}
+		// phpcs:enable WordPress.Security.NonceVerification.Missing
+		return $query;
 	}
 
 	private static function positive_id( $value ): int {
@@ -187,9 +208,8 @@ class YoOhw_Support_Admin_Topics {
 		$table->prepare_items();
 		?>
 		<div class="wrap">
-			<h1><?php esc_html_e( 'Support Topics', 'yoohw-support-portal' ); ?></h1>
-			<form method="get" action="<?php echo esc_url( admin_url( 'admin.php' ) ); ?>">
-				<input type="hidden" name="page" value="<?php echo esc_attr( self::PAGE_SLUG ); ?>">
+			<h1><?php esc_html_e( 'Support topics', 'yoohw-support-portal' ); ?></h1>
+			<form method="post" action="<?php echo esc_url( self::page_url() ); ?>">
 				<?php self::render_bulk_notice(); ?>
 				<?php $table->views(); ?>
 				<?php $table->render_search(); ?>

@@ -28,7 +28,7 @@ $bulk = static function ( array $data, string $method = 'POST' ): array {
 	};
 	add_filter( 'wp_redirect', $intercept, 0, 2 );
 	try {
-		YoOhw_Support_Admin_Topics::handle_bulk_action();
+		YoOhw_Support_Admin_Topics::handle_form_submission();
 		return [ 200, '' ];
 	} catch ( RuntimeException $exception ) {
 		return [ $exception->getCode(), $destination ];
@@ -125,7 +125,7 @@ try {
 	call_user_func( $menu_callback );
 	$entry = reset( $menu );
 	$assert( $capability === $entry[1] && 'yoohw-support-topics' === $entry[2], 'Menu must use the existing read capability.' );
-	$assert( false !== has_action( 'load-' . $entry[5], [ 'YoOhw_Support_Admin_Topics', 'handle_bulk_action' ] ), 'Bulk POST handling must be scoped to the list screen.' );
+	$assert( false !== has_action( 'load-' . $entry[5], [ 'YoOhw_Support_Admin_Topics', 'handle_form_submission' ] ), 'Bulk POST handling must be scoped to the list screen.' );
 
 	$assert( str_contains( $read( [ 's' => $token ] ), 'No topics found.' ), 'An empty search has a clear empty state.' );
 	$category_id = (int) get_option( 'default_category' );
@@ -169,6 +169,18 @@ try {
 	$assert( str_contains( $first_page, 'subsubsub' ) && str_contains( $first_page, 'topic_status=resolved' ) && ! str_contains( $first_page, 'id="yoohw-topic-status"' ), 'Status views appear as WordPress list links.' );
 	$sorted = $read( [ 's' => $token, 'orderby' => 'title', 'order' => 'asc' ] );
 	$assert( strpos( $sorted, "$token topic 01" ) < strpos( $sorted, "$token topic 02" ), 'The Title column can sort ascending.' );
+	$special_search = 'R&D + #1';
+	$status_links   = $read( [ 's' => $special_search ] );
+	preg_match( '/href="([^"]*topic_status=resolved[^"]*)"/', $status_links, $status_link );
+	$status_params = [];
+	parse_str( (string) wp_parse_url( html_entity_decode( $status_link[1] ?? '' ), PHP_URL_QUERY ), $status_params );
+	$assert( $special_search === ( $status_params['s'] ?? '' ), 'Status links preserve literal search punctuation.' );
+	[ $code, $destination ] = $bulk( [ 's' => $special_search, 'topic_status' => 'open', 'search_topics' => 'Search topics', 'paged' => '2', 'current_paged' => '2', '_wpnonce' => 'never-in-url' ] );
+	$read_params = [];
+	parse_str( (string) wp_parse_url( $destination, PHP_URL_QUERY ), $read_params );
+	$assert( 303 === $code && $special_search === ( $read_params['s'] ?? '' ) && 'open' === ( $read_params['topic_status'] ?? '' ) && ! isset( $read_params['_wpnonce'] ) && ! isset( $read_params['paged'] ), 'Search redirects to a clean URL with the active view and literal punctuation.' );
+	[ $code, $destination ] = $bulk( [ 's' => $special_search, 'search_topics' => 'Search topics', 'paged' => '3', 'current_paged' => '2' ] );
+	$assert( 303 === $code && str_contains( $destination, 'paged=3' ), 'Submitting an edited page number keeps the target page.' );
 	$assert( str_contains( $read( [ 'topic_id' => (string) $topics[0] ] ), 'No replies yet.' ), 'A topic can be read before receiving any replies.' );
 
 	add_shortcode( 'ysp_admin_test', static function (): string { return 'unexpected shortcode execution'; } );
@@ -217,6 +229,10 @@ try {
 	$assert( 400 === $bulk( array_merge( $request, [ 'topic_ids' => array_fill( 0, 21, (string) $topics[1] ) ] ) )[0], 'Reject more than one page of selected IDs.' );
 	[ $code, $destination ] = $bulk( array_merge( $request, [ 'topic_ids' => [] ] ) );
 	$assert( 303 === $code && str_contains( $destination, 'yoohw_bulk_result=empty' ), 'No selection returns the empty selection notice.' );
+	[ $code, $destination ] = $bulk( array_merge( $request, [ 's' => $special_search, 'topic_ids' => [] ] ) );
+	$action_params = [];
+	parse_str( (string) wp_parse_url( $destination, PHP_URL_QUERY ), $action_params );
+	$assert( 303 === $code && $special_search === ( $action_params['s'] ?? '' ) && ! isset( $action_params['_wpnonce'] ), 'Action redirects preserve literal punctuation without a nonce in the URL.' );
 	$assert( 'open' === YoOhw_Support_Database::get_topic_by_id( $topics[1] )['status'], 'Rejected requests do not change status.' );
 
 	[ $code, $destination ] = $bulk( $request );
