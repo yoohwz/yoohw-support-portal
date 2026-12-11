@@ -28,6 +28,7 @@ class YoOhw_Support_Center {
     }
 
     private function include_core() {
+        include_once YOOHW_SUPPORT_PORTAL_PATH . 'inc/class-yoohw-support-assets.php';
         include_once YOOHW_SUPPORT_PORTAL_PATH . 'inc/class-yoohw-support-capabilities.php';
         include_once YOOHW_SUPPORT_PORTAL_PATH . 'inc/class-yoohw-support-privacy.php';
         include_once YOOHW_SUPPORT_PORTAL_PATH . 'inc/class-yoohw-support-setup-wizard.php';
@@ -42,7 +43,6 @@ class YoOhw_Support_Center {
 
     private function include_runtime() {
         include_once YOOHW_SUPPORT_PORTAL_PATH . 'inc/class-yoohw-support-icons.php';
-        include_once YOOHW_SUPPORT_PORTAL_PATH . 'inc/class-yoohw-support-assets.php';
         include_once YOOHW_SUPPORT_PORTAL_PATH . 'inc/class-yoohw-support-controller.php';
         include_once YOOHW_SUPPORT_PORTAL_PATH . 'inc/class-yoohw-support-rest-security.php';
         include_once YOOHW_SUPPORT_PORTAL_PATH . 'inc/class-yoohw-category-access-code.php';
