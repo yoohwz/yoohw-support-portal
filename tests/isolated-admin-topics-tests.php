@@ -27,7 +27,10 @@ $assert = static function ( bool $condition, string $message ): void {
 	}
 };
 $read = static function ( array $query = [] ): string {
-	$_GET = $query;
+	$_GET                   = $query;
+	$_REQUEST               = $query;
+	$_SERVER['HTTP_HOST']   = wp_parse_url( admin_url(), PHP_URL_HOST );
+	$_SERVER['REQUEST_URI'] = '/wp-admin/admin.php?' . http_build_query( [ 'page' => 'yoohw-support-topics' ] + $query );
 	ob_start();
 	try {
 		YoOhw_Support_Admin_Topics::render_page();
@@ -76,6 +79,7 @@ foreach ( $tables as $table ) {
 }
 $token = 'ysp-admin-' . strtolower( wp_generate_password( 10, false, false ) );
 add_filter( 'pre_wp_mail', '__return_true' );
+add_filter( 'pre_option_timezone_string', static function (): string { return 'Asia/Ho_Chi_Minh'; } );
 $assert( false !== $wpdb->query( 'START TRANSACTION' ), 'Could not start fixture transaction.' );
 try {
 	$viewers = [];
@@ -111,11 +115,24 @@ try {
 	}
 	$assert( YoOhw_Support_Database::update_topic_status( $topics[0], 'resolved' ), 'Resolve one synthetic topic.' );
 	$assert( YoOhw_Support_Database::update_topic_status( $topics[2], 'resolved' ), 'Resolve another topic outside the selected category.' );
-	$assert( str_contains( $read( [ 's' => $token ] ), 'Topic pagination' ), 'More than 20 matching topics must paginate.' );
+	$first_page = $read( [ 's' => $token, 'filter_action' => 'Filter' ] );
+	$assert( str_contains( $first_page, 'Next page' ) && str_contains( $first_page, '21 items' ), 'More than 20 matching topics must paginate.' );
+	preg_match( "/class='next-page button' href='([^']+)'/", $first_page, $next_page );
+	$assert( isset( $next_page[1] ) && str_contains( $next_page[1], 'paged=2' ) && ! str_contains( $next_page[1], 'filter_action=' ), 'Page links must not repeat the filter submission.' );
 	$page_two = $read( [ 's' => $token, 'paged' => '2' ] );
 	$assert( 1 === substr_count( $page_two, 'class="row-title"' ), 'The last page contains only one matching row.' );
 	$filtered = $read( [ 's' => $token, 'topic_status' => 'resolved', 'topic_category' => (string) $category_id ] );
 	$assert( str_contains( $filtered, "$token topic 01" ) && ! str_contains( $filtered, "$token topic 02" ) && ! str_contains( $filtered, "$token topic 03" ), 'Status and category independently exclude nonmatching topics.' );
+	$assert( false !== $wpdb->update( YoOhw_Support_Database::topics_table(), [ 'created_at' => '2023-07-31 16:59:00' ], [ 'id' => $topics[0] ] ), 'Create a July topic in site time.' );
+	$assert( false !== $wpdb->update( YoOhw_Support_Database::topics_table(), [ 'created_at' => '2023-07-31 17:01:00' ], [ 'id' => $topics[1] ] ), 'Create an August topic on the same UTC day.' );
+	$date_filtered = $read( [ 's' => $token, 'm' => '202308' ] );
+	$assert( str_contains( $date_filtered, 'All dates' ) && str_contains( $date_filtered, 'value="202307"' ) && str_contains( $date_filtered, 'value="202308"' ), 'The date picker lists months in site time.' );
+	$assert( str_contains( $date_filtered, "$token topic 02" ) && ! str_contains( $date_filtered, "$token topic 01" ) && 1 === substr_count( $date_filtered, 'class="row-title"' ), 'The date filter uses site month boundaries.' );
+	$selected = $read( [ 'action2' => 'show_selected', 'topic_ids' => [ (string) $topics[0], (string) $topics[2] ] ] );
+	$assert( str_contains( $selected, "$token topic 01" ) && str_contains( $selected, "$token topic 03" ) && 2 === substr_count( $selected, 'class="row-title"' ), 'The bottom bulk action displays only the selected topics.' );
+	$assert( str_contains( $read( [ 'action' => 'show_selected' ] ), 'Select at least one topic to show.' ), 'An empty selection has clear feedback.' );
+	$sorted = $read( [ 's' => $token, 'orderby' => 'title', 'order' => 'asc' ] );
+	$assert( strpos( $sorted, "$token topic 01" ) < strpos( $sorted, "$token topic 02" ), 'The Title column can sort ascending.' );
 	$assert( str_contains( $read( [ 'topic_id' => (string) $topics[0] ] ), 'No replies yet.' ), 'A topic can be read before receiving any replies.' );
 
 	add_shortcode( 'ysp_admin_test', static function (): string { return 'unexpected shortcode execution'; } );

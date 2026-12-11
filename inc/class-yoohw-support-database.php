@@ -256,13 +256,18 @@ class YoOhw_Support_Database {
 		}
 
 		$defaults = [
-			'page'        => 1,
-			'per_page'    => 8,
-			'search'      => '',
-			'category_id' => 0,
-			'status'      => '',
-			'author_ids'  => [],
-			'author_id'   => 0,
+			'page'            => 1,
+			'per_page'        => 8,
+			'search'          => '',
+			'category_id'     => 0,
+			'status'          => '',
+			'author_ids'      => [],
+			'author_id'       => 0,
+			'topic_ids'       => [],
+			'created_from'    => '',
+			'created_before'  => '',
+			'orderby'         => 'updated',
+			'order'           => 'desc',
 		];
 		$args     = wp_parse_args( $args, $defaults );
 		$where    = [ '1 = %d' ];
@@ -285,6 +290,22 @@ class YoOhw_Support_Database {
 			$values[] = sanitize_key( (string) $args['status'] );
 		}
 
+		if ( '' !== $args['created_from'] ) {
+			$where[]  = 'created_at >= %s';
+			$values[] = $args['created_from'];
+		}
+
+		if ( '' !== $args['created_before'] ) {
+			$where[]  = 'created_at < %s';
+			$values[] = $args['created_before'];
+		}
+
+		if ( $args['topic_ids'] ) {
+			$topic_ids = array_map( 'absint', $args['topic_ids'] );
+			$where[]   = 'id IN (' . implode( ', ', array_fill( 0, count( $topic_ids ), '%d' ) ) . ')';
+			$values    = array_merge( $values, $topic_ids );
+		}
+
 		if ( absint( $args['author_id'] ) ) {
 			$where[]  = 'author_id = %d';
 			$values[] = absint( $args['author_id'] );
@@ -305,7 +326,10 @@ class YoOhw_Support_Database {
 		$per_page  = max( 1, min( 100, absint( $args['per_page'] ) ) );
 		$page      = max( 1, absint( $args['page'] ) );
 		$offset    = ( $page - 1 ) * $per_page;
-		$list_sql  = "SELECT * FROM {$table} WHERE {$where_sql} ORDER BY updated_at DESC, id DESC LIMIT %d OFFSET %d";
+		$columns   = [ 'title' => 'title', 'created' => 'created_at', 'updated' => 'updated_at' ];
+		$orderby   = is_string( $args['orderby'] ) ? ( $columns[ $args['orderby'] ] ?? 'updated_at' ) : 'updated_at';
+		$order     = 'asc' === $args['order'] ? 'ASC' : 'DESC';
+		$list_sql  = "SELECT * FROM {$table} WHERE {$where_sql} ORDER BY {$orderby} {$order}, id {$order} LIMIT %d OFFSET %d";
 		$list_args = array_merge( $values, [ $per_page, $offset ] );
 		// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table is escaped, clauses are fixed, and values use placeholders.
 		$rows      = $wpdb->get_results( $wpdb->prepare( $list_sql, $list_args ), ARRAY_A );
@@ -315,6 +339,30 @@ class YoOhw_Support_Database {
 			'total'     => $total,
 			'max_pages' => (int) ceil( $total / $per_page ),
 		];
+	}
+
+	/** Available topic months in the site timezone, where the list dates are displayed. */
+	public static function topic_creation_months(): array {
+		global $wpdb;
+
+		if ( ! self::tables_exist() ) {
+			return [];
+		}
+
+		$table = esc_sql( self::topics_table() );
+		// Group by UTC day so the first and last timestamp capture both sides of each local midnight.
+		$days   = $wpdb->get_results( "SELECT MIN(created_at) AS first_topic, MAX(created_at) AS last_topic FROM {$table} GROUP BY DATE(created_at)", ARRAY_A );
+		$months = [];
+		foreach ( (array) $days as $day ) {
+			foreach ( $day as $utc ) {
+				$month = get_date_from_gmt( $utc, 'Ym' );
+				if ( preg_match( '/^[1-9]\d{3}(0[1-9]|1[0-2])$/D', $month ) ) {
+					$months[ $month ] = $month;
+				}
+			}
+		}
+		krsort( $months );
+		return array_values( $months );
 	}
 
 	public static function count_replies( int $topic_id ): int {
