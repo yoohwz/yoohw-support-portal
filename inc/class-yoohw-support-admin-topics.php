@@ -79,9 +79,8 @@ class YoOhw_Support_Admin_Topics {
 		$table->prepare_items();
 		?>
 		<div class="wrap">
-			<h1 class="wp-heading-inline"><?php esc_html_e( 'Support topics', 'yoohw-support-portal' ); ?></h1>
-			<hr class="wp-header-end">
-			<form id="posts-filter" method="get" action="<?php echo esc_url( admin_url( 'admin.php' ) ); ?>">
+			<h1><?php esc_html_e( 'Support Topics', 'yoohw-support-portal' ); ?></h1>
+			<form method="get" action="<?php echo esc_url( admin_url( 'admin.php' ) ); ?>">
 				<input type="hidden" name="page" value="<?php echo esc_attr( self::PAGE_SLUG ); ?>">
 				<?php $table->render_search(); ?>
 				<?php $table->display(); ?>
