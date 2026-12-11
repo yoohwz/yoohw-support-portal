@@ -101,7 +101,7 @@ try {
 		$id = YoOhw_Support_Database::create_topic(
 			[
 				'author_id'   => $viewers['owner'],
-				'category_id' => 1 === $index ? $category_id : 0,
+				'category_id' => $index <= 2 ? $category_id : 0,
 				'title'       => sprintf( '%s topic %02d', $token, $index ),
 				'content'     => '<strong>Original message</strong>',
 			]
@@ -110,11 +110,12 @@ try {
 		$topics[] = $id;
 	}
 	$assert( YoOhw_Support_Database::update_topic_status( $topics[0], 'resolved' ), 'Resolve one synthetic topic.' );
+	$assert( YoOhw_Support_Database::update_topic_status( $topics[2], 'resolved' ), 'Resolve another topic outside the selected category.' );
 	$assert( str_contains( $read( [ 's' => $token ] ), 'Topic pagination' ), 'More than 20 matching topics must paginate.' );
 	$page_two = $read( [ 's' => $token, 'paged' => '2' ] );
 	$assert( 1 === substr_count( $page_two, 'class="row-title"' ), 'The last page contains only one matching row.' );
 	$filtered = $read( [ 's' => $token, 'topic_status' => 'resolved', 'topic_category' => (string) $category_id ] );
-	$assert( str_contains( $filtered, "$token topic 01" ) && 1 === substr_count( $filtered, 'class="row-title"' ), 'Search, status and category narrow the list.' );
+	$assert( str_contains( $filtered, "$token topic 01" ) && ! str_contains( $filtered, "$token topic 02" ) && ! str_contains( $filtered, "$token topic 03" ), 'Status and category independently exclude nonmatching topics.' );
 	$assert( str_contains( $read( [ 'topic_id' => (string) $topics[0] ] ), 'No replies yet.' ), 'A topic can be read before receiving any replies.' );
 
 	add_shortcode( 'ysp_admin_test', static function (): string { return 'unexpected shortcode execution'; } );
