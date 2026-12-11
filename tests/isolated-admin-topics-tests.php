@@ -17,6 +17,26 @@ add_filter(
 		return [ 'dedicated_portal_mode' => 'off' === $mode ? '' : $mode ];
 	}
 );
+
+$bulk = static function ( array $data, string $method = 'POST' ): array {
+	$_SERVER['REQUEST_METHOD'] = $method;
+	$_POST                     = $data;
+	$destination               = '';
+	$intercept                 = static function ( string $location, int $status ) use ( &$destination ): string {
+		$destination = $location;
+		throw new RuntimeException( 'Redirect intercepted.', $status );
+	};
+	add_filter( 'wp_redirect', $intercept, 0, 2 );
+	try {
+		YoOhw_Support_Admin_Topics::handle_bulk_action();
+		return [ 200, '' ];
+	} catch ( RuntimeException $exception ) {
+		return [ $exception->getCode(), $destination ];
+	} finally {
+		remove_filter( 'wp_redirect', $intercept, 0 );
+		$_POST = [];
+	}
+};
 require_once ABSPATH . 'wp-admin/includes/admin.php';
 require dirname( __DIR__ ) . '/yoohw-support-portal.php';
 yoohw_support_portal_init();
@@ -67,6 +87,7 @@ if ( 'isolated' !== $mode ) {
 	require dirname( __DIR__ ) . '/inc/class-yoohw-support-admin-topics.php';
 	$reject( [], 403 );
 	$reject( [ 'topic_id' => '1' ], 403 );
+	$assert( 403 === $bulk( [ 'bulk_action' => 'top' ] )[0], 'The bulk handler must reject inactive storage modes.' );
 	WP_CLI::success( "Admin topics are disabled in $mode mode." );
 	return;
 }
@@ -83,18 +104,23 @@ add_filter( 'pre_option_timezone_string', static function (): string { return 'A
 $assert( false !== $wpdb->query( 'START TRANSACTION' ), 'Could not start fixture transaction.' );
 try {
 	$viewers = [];
-	foreach ( [ 'owner', 'other', 'staff' ] as $name ) {
+	foreach ( [ 'owner', 'other', 'staff', 'manager', 'manager-only' ] as $name ) {
 		$id = wp_insert_user( [ 'user_login' => "$token-$name", 'user_pass' => wp_generate_password(), 'role' => 'subscriber' ] );
 		$assert( is_int( $id ), 'Create a synthetic viewer.' );
 		$viewers[ $name ] = $id;
 	}
 	( new WP_User( $viewers['staff'] ) )->add_cap( $capability );
+	( new WP_User( $viewers['manager'] ) )->add_cap( $capability );
+	foreach ( [ 'manager', 'manager-only' ] as $name ) {
+		( new WP_User( $viewers[ $name ] ) )->add_cap( YoOhw_Support_Capabilities::MANAGE_TOPICS );
+	}
 	wp_set_current_user( $viewers['staff'] );
 	$assert( current_user_can( $capability ) && ! current_user_can( YoOhw_Support_Capabilities::MANAGE_TOPICS ), 'A read-only staff member needs no manage capability.' );
 	$menu = [];
 	call_user_func( $menu_callback );
 	$entry = reset( $menu );
 	$assert( $capability === $entry[1] && 'yoohw-support-topics' === $entry[2], 'Menu must use the existing read capability.' );
+	$assert( false !== has_action( 'load-' . $entry[5], [ 'YoOhw_Support_Admin_Topics', 'handle_bulk_action' ] ), 'Bulk POST handling must be scoped to the list screen.' );
 
 	$assert( str_contains( $read( [ 's' => $token ] ), 'No topics found.' ), 'An empty search has a clear empty state.' );
 	$category_id = (int) get_option( 'default_category' );
@@ -128,9 +154,7 @@ try {
 	$date_filtered = $read( [ 's' => $token, 'm' => '202308' ] );
 	$assert( str_contains( $date_filtered, 'All dates' ) && str_contains( $date_filtered, 'value="202307"' ) && str_contains( $date_filtered, 'value="202308"' ), 'The date picker lists months in site time.' );
 	$assert( str_contains( $date_filtered, "$token topic 02" ) && ! str_contains( $date_filtered, "$token topic 01" ) && 1 === substr_count( $date_filtered, 'class="row-title"' ), 'The date filter uses site month boundaries.' );
-	$selected = $read( [ 'action2' => 'show_selected', 'topic_ids' => [ (string) $topics[0], (string) $topics[2] ] ] );
-	$assert( str_contains( $selected, "$token topic 01" ) && str_contains( $selected, "$token topic 03" ) && 2 === substr_count( $selected, 'class="row-title"' ), 'The bottom bulk action displays only the selected topics.' );
-	$assert( str_contains( $read( [ 'action' => 'show_selected' ] ), 'Select at least one topic to show.' ), 'An empty selection has clear feedback.' );
+	$assert( ! str_contains( $first_page, 'Bulk actions' ) && ! str_contains( $first_page, 'name="topic_ids[]"' ), 'View-only staff cannot see the bulk controls.' );
 	$sorted = $read( [ 's' => $token, 'orderby' => 'title', 'order' => 'asc' ] );
 	$assert( strpos( $sorted, "$token topic 01" ) < strpos( $sorted, "$token topic 02" ), 'The Title column can sort ascending.' );
 	$assert( str_contains( $read( [ 'topic_id' => (string) $topics[0] ] ), 'No replies yet.' ), 'A topic can be read before receiving any replies.' );
@@ -153,6 +177,47 @@ try {
 	$second = strpos( $detail, 'Second reply' );
 	$assert( false !== $first && false !== $second && $first < $second && ! str_contains( $detail, 'Reply from a different topic' ), 'Show every reply in order for the selected topic only.' );
 	$assert( str_contains( $detail, '[ysp_admin_test]' ) && ! str_contains( $detail, 'example.invalid' ) && str_contains( $detail, $topic['public_key'] ) && ! str_contains( $detail, '<form' ), 'Message markup stays inert and replying remains on the portal.' );
+
+	$request = [
+		'bulk_action' => 'top',
+		'action'      => 'resolve',
+		'action2'     => 'reopen',
+		'topic_ids'   => array_map( 'strval', [ $topics[0], $topics[1], $topics[3], $topics[3], PHP_INT_MAX ] ),
+		's'           => $token,
+		'redirect_to' => 'https://example.invalid/',
+	];
+	foreach ( [ 'staff', 'manager-only', 'owner' ] as $viewer ) {
+		wp_set_current_user( $viewers[ $viewer ] );
+		$request['_wpnonce'] = wp_create_nonce( 'bulk-yoohw-support-topics' );
+		$assert( 403 === $bulk( $request )[0], 'The bulk action must require both support capabilities.' );
+	}
+	wp_set_current_user( $viewers['manager'] );
+	$request['_wpnonce'] = wp_create_nonce( 'bulk-yoohw-support-topics' );
+	$controls = $read( [ 's' => $token ] );
+	$assert( 2 === substr_count( $controls, 'formmethod="post"' ) && str_contains( $controls, 'Mark as resolved' ) && str_contains( $controls, 'Reopen' ), 'Managers can apply either action at both ends of the list.' );
+	$assert( 200 === $bulk( $request, 'GET' )[0], 'GET requests must not trigger a bulk action.' );
+	$assert( 403 === $bulk( array_merge( $request, [ '_wpnonce' => 'invalid' ] ) )[0], 'Invalid nonce must be denied.' );
+	$without_nonce = $request;
+	unset( $without_nonce['_wpnonce'] );
+	$assert( 403 === $bulk( $without_nonce )[0], 'A missing POST nonce must be denied.' );
+	$assert( 400 === $bulk( array_merge( $request, [ 'action' => 'trash' ] ) )[0], 'Only the two allowed status actions can execute.' );
+	$assert( 400 === $bulk( array_merge( $request, [ 'topic_ids' => [ (string) $topics[1], [ '2' ] ] ] ) )[0], 'Reject a malformed selection before any write.' );
+	$assert( 400 === $bulk( array_merge( $request, [ 'topic_ids' => array_fill( 0, 21, (string) $topics[1] ) ] ) )[0], 'Reject more than one page of selected IDs.' );
+	[ $code, $destination ] = $bulk( array_merge( $request, [ 'topic_ids' => [] ] ) );
+	$assert( 303 === $code && str_contains( $destination, 'yoohw_bulk_result=empty' ), 'No selection returns the empty selection notice.' );
+	$assert( 'open' === YoOhw_Support_Database::get_topic_by_id( $topics[1] )['status'], 'Rejected requests do not change status.' );
+
+	[ $code, $destination ] = $bulk( $request );
+	$assert( 303 === $code && str_contains( $destination, 'yoohw_bulk_count=2' ) && str_contains( $destination, 's=' . $token ) && ! str_contains( $destination, 'example.invalid' ), 'Resolve only eligible rows and redirect with the known filter.' );
+	$assert( 'resolved' === YoOhw_Support_Database::get_topic_by_id( $topics[1] )['status'] && 'resolved' === YoOhw_Support_Database::get_topic_by_id( $topics[3] )['status'], 'The selected open topics are resolved.' );
+	$assert( 'open' === YoOhw_Support_Database::get_topic_by_id( $topics[4] )['status'] && 2 === YoOhw_Support_Database::count_replies( $topics[0] ), 'Unrelated topic and replies are preserved.' );
+	$previous_time = '2023-02-03 04:05:06';
+	$wpdb->update( YoOhw_Support_Database::topics_table(), [ 'updated_at' => $previous_time ], [ 'id' => $topics[1] ] );
+	[ $code, $destination ] = $bulk( $request );
+	$assert( 303 === $code && str_contains( $destination, 'yoohw_bulk_count=0' ) && $previous_time === YoOhw_Support_Database::get_topic_by_id( $topics[1] )['updated_at'], 'Repeating the action does not churn timestamps.' );
+	[ $code, $destination ] = $bulk( array_merge( $request, [ 'bulk_action' => 'bottom' ] ) );
+	$assert( 303 === $code && str_contains( $destination, 'yoohw_bulk_result=reopen' ) && str_contains( $destination, 'yoohw_bulk_count=3' ), 'The bottom control uses its own reopen action.' );
+	$assert( 'open' === YoOhw_Support_Database::get_topic_by_id( $topics[1] )['status'] && 'resolved' === YoOhw_Support_Database::get_topic_by_id( $topics[2] )['status'], 'Reopen only the selected topics.' );
 	$reject( [ 'topic_id' => [ '1' ] ], 404 );
 	$reject( [ 'topic_id' => (string) PHP_INT_MAX ], 404 );
 	foreach ( [ 0, $viewers['owner'], $viewers['other'] ] as $id ) {

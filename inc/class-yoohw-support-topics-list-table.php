@@ -9,9 +9,8 @@ require_once ABSPATH . 'wp-admin/includes/class-wp-list-table.php';
 /** WordPress admin list controls backed by isolated support topics. */
 class YoOhw_Support_Topics_List_Table extends WP_List_Table {
 
-	private const PER_PAGE = 20;
-
 	private $list_url;
+	private $can_manage;
 	private $categories = [];
 	private $months = [];
 	private $statuses;
@@ -19,8 +18,9 @@ class YoOhw_Support_Topics_List_Table extends WP_List_Table {
 	private $page_number = 1;
 
 	public function __construct( string $list_url ) {
-		$this->list_url = $list_url;
-		$this->statuses = [
+		$this->list_url   = $list_url;
+		$this->can_manage = current_user_can( YoOhw_Support_Capabilities::MANAGE_TOPICS );
+		$this->statuses   = [
 			'open'     => __( 'Open', 'yoohw-support-portal' ),
 			'resolved' => __( 'Resolved', 'yoohw-support-portal' ),
 		];
@@ -35,8 +35,8 @@ class YoOhw_Support_Topics_List_Table extends WP_List_Table {
 	}
 
 	public function get_columns(): array {
-		return [
-			'cb'       => '<input type="checkbox" />',
+		$selection = $this->can_manage ? [ 'cb' => '<input type="checkbox" />' ] : [];
+		return $selection + [
 			'title'    => __( 'Title', 'yoohw-support-portal' ),
 			'sender'   => __( 'Sender', 'yoohw-support-portal' ),
 			'category' => __( 'Category', 'yoohw-support-portal' ),
@@ -53,7 +53,32 @@ class YoOhw_Support_Topics_List_Table extends WP_List_Table {
 	}
 
 	protected function get_bulk_actions(): array {
-		return [ 'show_selected' => __( 'Show selected topics', 'yoohw-support-portal' ) ];
+		return $this->can_manage
+			? [
+				'resolve' => __( 'Mark as resolved', 'yoohw-support-portal' ),
+				'reopen'  => __( 'Reopen', 'yoohw-support-portal' ),
+			]
+			: [];
+	}
+
+	protected function bulk_actions( $which = '' ): void {
+		$actions = $this->get_bulk_actions();
+		if ( ! $actions ) {
+			return;
+		}
+		$selector = 'bulk-action-selector-' . $which;
+		$suffix   = 'bottom' === $which ? '2' : '';
+		?>
+		<label class="screen-reader-text" for="<?php echo esc_attr( $selector ); ?>"><?php esc_html_e( 'Select bulk action', 'yoohw-support-portal' ); ?></label>
+		<select name="<?php echo esc_attr( 'action' . $suffix ); ?>" id="<?php echo esc_attr( $selector ); ?>">
+			<option value="-1"><?php esc_html_e( 'Bulk actions', 'yoohw-support-portal' ); ?></option>
+			<?php foreach ( $actions as $value => $label ) : ?>
+				<option value="<?php echo esc_attr( $value ); ?>"><?php echo esc_html( $label ); ?></option>
+			<?php endforeach; ?>
+		</select>
+		<button type="submit" name="bulk_action" value="<?php echo esc_attr( $which ); ?>" id="<?php echo esc_attr( 'doaction' . $suffix ); ?>"
+			class="button action" formmethod="post" formaction="<?php echo esc_url( $this->list_url ); ?>"><?php esc_html_e( 'Apply', 'yoohw-support-portal' ); ?></button>
+		<?php
 	}
 
 	public function get_pagenum(): int {
@@ -67,23 +92,14 @@ class YoOhw_Support_Topics_List_Table extends WP_List_Table {
 		$this->months = YoOhw_Support_Database::topic_creation_months();
 
 		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- All list controls are read-only.
-		$search        = isset( $_GET['s'] ) && is_string( $_GET['s'] ) ? sanitize_text_field( wp_unslash( $_GET['s'] ) ) : '';
-		$status        = isset( $_GET['topic_status'] ) && is_string( $_GET['topic_status'] ) ? sanitize_key( wp_unslash( $_GET['topic_status'] ) ) : '';
-		$category      = isset( $_GET['topic_category'] ) && is_string( $_GET['topic_category'] ) ? absint( $_GET['topic_category'] ) : 0;
-		$month         = isset( $_GET['m'] ) && is_string( $_GET['m'] ) ? sanitize_text_field( wp_unslash( $_GET['m'] ) ) : '';
-		$page          = isset( $_GET['paged'] ) && is_string( $_GET['paged'] ) ? absint( $_GET['paged'] ) : 1;
-		$orderby       = isset( $_GET['orderby'] ) && is_string( $_GET['orderby'] ) ? sanitize_key( wp_unslash( $_GET['orderby'] ) ) : '';
-		$order         = isset( $_GET['order'] ) && is_string( $_GET['order'] ) ? sanitize_key( wp_unslash( $_GET['order'] ) ) : '';
-		$filtering     = isset( $_GET['filter_action'] ) || isset( $_GET['search_topics'] );
-		$show_selected = ! $filtering && ( 'show_selected' === ( $_GET['action'] ?? '' ) || 'show_selected' === ( $_GET['action2'] ?? '' ) );
-		$selected      = [];
-		if ( $show_selected && isset( $_GET['topic_ids'] ) && is_array( $_GET['topic_ids'] ) ) {
-			foreach ( array_slice( wp_unslash( $_GET['topic_ids'] ), 0, self::PER_PAGE ) as $id ) {
-				if ( is_string( $id ) && ctype_digit( $id ) && (int) $id > 0 ) {
-					$selected[] = (int) $id;
-				}
-			}
-		}
+		$search    = isset( $_GET['s'] ) && is_string( $_GET['s'] ) ? sanitize_text_field( wp_unslash( $_GET['s'] ) ) : '';
+		$status    = isset( $_GET['topic_status'] ) && is_string( $_GET['topic_status'] ) ? sanitize_key( wp_unslash( $_GET['topic_status'] ) ) : '';
+		$category  = isset( $_GET['topic_category'] ) && is_string( $_GET['topic_category'] ) ? absint( $_GET['topic_category'] ) : 0;
+		$month     = isset( $_GET['m'] ) && is_string( $_GET['m'] ) ? sanitize_text_field( wp_unslash( $_GET['m'] ) ) : '';
+		$page      = isset( $_GET['paged'] ) && is_string( $_GET['paged'] ) ? absint( $_GET['paged'] ) : 1;
+		$orderby   = isset( $_GET['orderby'] ) && is_string( $_GET['orderby'] ) ? sanitize_key( wp_unslash( $_GET['orderby'] ) ) : '';
+		$order     = isset( $_GET['order'] ) && is_string( $_GET['order'] ) ? sanitize_key( wp_unslash( $_GET['order'] ) ) : '';
+		$filtering = isset( $_GET['filter_action'] ) || isset( $_GET['search_topics'] );
 		// phpcs:enable WordPress.Security.NonceVerification.Recommended
 
 		$this->filters = [
@@ -93,20 +109,18 @@ class YoOhw_Support_Topics_List_Table extends WP_List_Table {
 			'month'     => in_array( $month, $this->months, true ) ? $month : '',
 			'orderby'   => 'title' === $orderby ? 'title' : 'created',
 			'order'     => 'asc' === $order ? 'asc' : 'desc',
-			'selection' => $show_selected,
-			'selected'  => ! empty( $selected ),
 		];
 
-		$this->page_number = $filtering || $selected ? 1 : max( 1, min( $page, intdiv( PHP_INT_MAX, self::PER_PAGE ) ) );
+		$per_page          = YoOhw_Support_Admin_Topics::PER_PAGE;
+		$this->page_number = $filtering ? 1 : max( 1, min( $page, intdiv( PHP_INT_MAX, $per_page ) ) );
 		$args              = [
 			'search'      => $this->filters['search'],
 			'status'      => $this->filters['status'],
 			'category_id' => $this->filters['category'],
 			'orderby'     => $this->filters['orderby'],
 			'order'       => $this->filters['order'],
-			'topic_ids'   => array_unique( $selected ),
 			'page'        => $this->page_number,
-			'per_page'    => self::PER_PAGE,
+			'per_page'    => $per_page,
 		];
 		if ( $this->filters['month'] ) {
 			$local                  = DateTimeImmutable::createFromFormat( '!Ym', $this->filters['month'], wp_timezone() );
@@ -127,7 +141,7 @@ class YoOhw_Support_Topics_List_Table extends WP_List_Table {
 			[
 				'total_items' => $result['total'],
 				'total_pages' => $result['max_pages'],
-				'per_page'    => self::PER_PAGE,
+				'per_page'    => $per_page,
 			]
 		);
 	}
@@ -139,7 +153,7 @@ class YoOhw_Support_Topics_List_Table extends WP_List_Table {
 	}
 
 	public function pagination_removable_args( array $args ): array {
-		return array_merge( $args, [ 'filter_action', 'search_topics', '_wpnonce', '_wp_http_referer' ] );
+		return array_merge( $args, [ 'filter_action', 'search_topics', 'yoohw_bulk_result', 'yoohw_bulk_count', '_wpnonce', '_wp_http_referer' ] );
 	}
 
 	public function render_search(): void {
@@ -151,11 +165,6 @@ class YoOhw_Support_Topics_List_Table extends WP_List_Table {
 		</p>
 		<input type="hidden" name="orderby" value="<?php echo esc_attr( $this->filters['orderby'] ); ?>">
 		<input type="hidden" name="order" value="<?php echo esc_attr( $this->filters['order'] ); ?>">
-		<?php if ( $this->filters['selected'] ) : ?>
-			<p><a class="button" href="<?php echo esc_url( $this->list_url ); ?>"><?php esc_html_e( 'Show all topics', 'yoohw-support-portal' ); ?></a></p>
-		<?php elseif ( $this->filters['selection'] ) : ?>
-			<div class="notice notice-warning inline"><p><?php esc_html_e( 'Select at least one topic to show.', 'yoohw-support-portal' ); ?></p></div>
-		<?php endif; ?>
 		<?php
 	}
 

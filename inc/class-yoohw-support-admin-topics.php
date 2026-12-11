@@ -8,6 +8,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 class YoOhw_Support_Admin_Topics {
 
 	const PAGE_SLUG = 'yoohw-support-topics';
+	const PER_PAGE  = 20;
 
 	private static function menu_icon(): string {
 		// Filled outlines allow the legacy WordPress SVG painter to recolor the icon.
@@ -45,6 +46,70 @@ class YoOhw_Support_Admin_Topics {
 			[ __CLASS__, 'render_page' ],
 			self::menu_icon()
 		);
+		add_action( 'load-' . get_plugin_page_hookname( self::PAGE_SLUG, '' ), [ __CLASS__, 'handle_bulk_action' ] );
+	}
+
+	public static function handle_bulk_action(): void {
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- The nonce is verified before processing this screen's POST.
+		if ( 'POST' !== ( $_SERVER['REQUEST_METHOD'] ?? '' ) || ! isset( $_POST['bulk_action'] ) ) {
+			return;
+		}
+
+		if ( ! YoOhw_Support_Settings::uses_isolated_storage()
+			|| ! current_user_can( YoOhw_Support_Capabilities::VIEW_ALL_TOPICS )
+			|| ! current_user_can( YoOhw_Support_Capabilities::MANAGE_TOPICS ) ) {
+			wp_die( esc_html__( 'You are not allowed to manage support topics.', 'yoohw-support-portal' ), '', [ 'response' => 403 ] );
+		}
+
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- This value is the nonce being checked.
+		$nonce = isset( $_POST['_wpnonce'] ) && is_string( $_POST['_wpnonce'] ) ? sanitize_text_field( wp_unslash( $_POST['_wpnonce'] ) ) : '';
+		if ( ! wp_verify_nonce( $nonce, 'bulk-yoohw-support-topics' ) ) {
+			wp_die( esc_html__( 'Security check failed.', 'yoohw-support-portal' ), '', [ 'response' => 403 ] );
+		}
+
+		// phpcs:disable WordPress.Security.NonceVerification.Missing -- The POST nonce and capabilities were verified above.
+		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- Compared against an exact allowlist before use.
+		$control = $_POST['bulk_action'];
+		$field   = 'bottom' === $control ? 'action2' : 'action';
+		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Strict allowlist below.
+		$action  = isset( $_POST[ $field ] ) && is_string( $_POST[ $field ] ) ? wp_unslash( $_POST[ $field ] ) : '';
+		$targets = [ 'resolve' => 'resolved', 'reopen' => 'open' ];
+		if ( ! in_array( $control, [ 'top', 'bottom' ], true ) || ! isset( $targets[ $action ] ) ) {
+			wp_die( esc_html__( 'Select a valid bulk action.', 'yoohw-support-portal' ), '', [ 'response' => 400 ] );
+		}
+
+		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Each input is validated as a positive integer before the update.
+		$selection = isset( $_POST['topic_ids'] ) ? wp_unslash( $_POST['topic_ids'] ) : [];
+		$ids       = [];
+		if ( ! is_array( $selection ) || count( $selection ) > self::PER_PAGE ) {
+			wp_die( esc_html__( 'The topic selection is invalid.', 'yoohw-support-portal' ), '', [ 'response' => 400 ] );
+		}
+		foreach ( $selection as $value ) {
+			$id = is_string( $value ) ? filter_var( $value, FILTER_VALIDATE_INT, [ 'options' => [ 'min_range' => 1 ] ] ) : false;
+			if ( false === $id ) {
+				wp_die( esc_html__( 'The topic selection is invalid.', 'yoohw-support-portal' ), '', [ 'response' => 400 ] );
+			}
+			$ids[] = $id;
+		}
+
+		$redirect = [];
+		foreach ( [ 's', 'm', 'topic_category', 'topic_status', 'orderby', 'order', 'paged' ] as $key ) {
+			if ( isset( $_POST[ $key ] ) && is_string( $_POST[ $key ] ) ) {
+				$redirect[ $key ] = sanitize_text_field( wp_unslash( $_POST[ $key ] ) );
+			}
+		}
+		// phpcs:enable WordPress.Security.NonceVerification.Missing
+
+		if ( ! $ids ) {
+			$redirect['yoohw_bulk_result'] = 'empty';
+		} else {
+			$count = YoOhw_Support_Database::update_topics_status( array_unique( $ids ), $targets[ $action ] );
+			$redirect['yoohw_bulk_result'] = false === $count ? 'error' : $action;
+			$redirect['yoohw_bulk_count']  = (int) $count;
+		}
+
+		wp_safe_redirect( self::page_url( $redirect ), 303 );
+		exit;
 	}
 
 	public static function render_page(): void {
@@ -82,11 +147,47 @@ class YoOhw_Support_Admin_Topics {
 			<h1><?php esc_html_e( 'Support Topics', 'yoohw-support-portal' ); ?></h1>
 			<form method="get" action="<?php echo esc_url( admin_url( 'admin.php' ) ); ?>">
 				<input type="hidden" name="page" value="<?php echo esc_attr( self::PAGE_SLUG ); ?>">
+				<?php self::render_bulk_notice(); ?>
 				<?php $table->render_search(); ?>
 				<?php $table->display(); ?>
 			</form>
 		</div>
 		<?php
+	}
+
+	private static function render_bulk_notice(): void {
+		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- Read-only feedback after the POST redirect.
+		$result = isset( $_GET['yoohw_bulk_result'] ) && is_string( $_GET['yoohw_bulk_result'] ) ? sanitize_key( wp_unslash( $_GET['yoohw_bulk_result'] ) ) : '';
+		$count  = isset( $_GET['yoohw_bulk_count'] ) && is_string( $_GET['yoohw_bulk_count'] ) ? absint( $_GET['yoohw_bulk_count'] ) : 0;
+		// phpcs:enable WordPress.Security.NonceVerification.Recommended
+
+		$class = 'notice-success';
+		switch ( $result ) {
+			case 'resolve':
+			case 'reopen':
+				if ( ! $count ) {
+					$message = __( 'No topics needed a status change.', 'yoohw-support-portal' );
+				} elseif ( 'resolve' === $result ) {
+					/* translators: %s: Number of resolved topics. */
+					$message = sprintf( _n( '%s topic marked as resolved.', '%s topics marked as resolved.', $count, 'yoohw-support-portal' ), number_format_i18n( $count ) );
+				} else {
+					/* translators: %s: Number of reopened topics. */
+					$message = sprintf( _n( '%s topic reopened.', '%s topics reopened.', $count, 'yoohw-support-portal' ), number_format_i18n( $count ) );
+				}
+				break;
+			case 'empty':
+				$class   = 'notice-warning';
+				$message = __( 'Select at least one topic.', 'yoohw-support-portal' );
+				break;
+			case 'error':
+				$class   = 'notice-error';
+				$message = __( 'The topic statuses could not be updated.', 'yoohw-support-portal' );
+				break;
+			default:
+				return;
+		}
+
+		printf( '<div class="notice inline %1$s"><p>%2$s</p></div>', esc_attr( $class ), esc_html( $message ) );
 	}
 
 	private static function render_topic( array $topic ): void {

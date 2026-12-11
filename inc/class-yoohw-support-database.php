@@ -168,6 +168,24 @@ class YoOhw_Support_Database {
 		);
 	}
 
+	/** @return int|false Number of changed topics, or false on failure. */
+	public static function update_topics_status( array $topic_ids, string $status ) {
+		global $wpdb;
+
+		if ( ! $topic_ids || ! in_array( $status, [ 'open', 'resolved' ], true ) || ! self::tables_exist() ) {
+			return false;
+		}
+
+		$table        = esc_sql( self::topics_table() );
+		$placeholders = implode( ', ', array_fill( 0, count( $topic_ids ), '%d' ) );
+		$previous     = 'resolved' === $status ? 'open' : 'resolved';
+		$values       = array_merge( [ $status, current_time( 'mysql', true ), $previous ], $topic_ids );
+		$sql          = "UPDATE {$table} SET status = %s, updated_at = %s WHERE status = %s AND id IN ({$placeholders})";
+
+		// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- The table is escaped, the ID list is generated placeholders, and all values are prepared.
+		return $wpdb->query( $wpdb->prepare( $sql, $values ) );
+	}
+
 	public static function create_reply( array $data ) {
 		global $wpdb;
 
@@ -263,7 +281,6 @@ class YoOhw_Support_Database {
 			'status'          => '',
 			'author_ids'      => [],
 			'author_id'       => 0,
-			'topic_ids'       => [],
 			'created_from'    => '',
 			'created_before'  => '',
 			'orderby'         => 'updated',
@@ -298,12 +315,6 @@ class YoOhw_Support_Database {
 		if ( '' !== $args['created_before'] ) {
 			$where[]  = 'created_at < %s';
 			$values[] = $args['created_before'];
-		}
-
-		if ( $args['topic_ids'] ) {
-			$topic_ids = array_map( 'absint', $args['topic_ids'] );
-			$where[]   = 'id IN (' . implode( ', ', array_fill( 0, count( $topic_ids ), '%d' ) ) . ')';
-			$values    = array_merge( $values, $topic_ids );
 		}
 
 		if ( absint( $args['author_id'] ) ) {
