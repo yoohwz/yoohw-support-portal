@@ -245,8 +245,7 @@ class YoOhw_Support_Controller {
 		wp_parse_str( (string) wp_parse_url( $base_url, PHP_URL_QUERY ), $form_query );
 		$statuses    = self::public_topic_statuses();
 		$user_id     = get_current_user_id();
-		$user_codes  = YoOhw_Shortcode::get_user_access_codes( $user_id );
-		$categories  = self::get_accessible_category_filter_options( $user_codes, current_user_can( YoOhw_Support_Capabilities::MANAGE_CATEGORIES ), $user_id );
+		$categories  = self::topic_category_filter_options();
 		$category_ids = array_filter(
 			array_map(
 				static function ( array $category ): int {
@@ -1942,7 +1941,10 @@ class YoOhw_Support_Controller {
 		return $output;
 	}
 
-	private static function get_accessible_category_filter_options( array $user_codes, bool $is_admin, int $user_id ): array {
+	public static function topic_category_filter_options(): array {
+		$user_id            = get_current_user_id();
+		$user_codes         = YoOhw_Shortcode::get_user_access_codes( $user_id );
+		$manage_categories  = current_user_can( YoOhw_Support_Capabilities::MANAGE_CATEGORIES );
 		$options            = [];
 		$allowed_by_id      = [];
 		$children_by_parent = [];
@@ -1968,7 +1970,7 @@ class YoOhw_Support_Controller {
 				$children_by_parent[ (int) $category->parent ][] = (int) $category->term_id;
 			}
 
-			$allowed_by_id[ (int) $category->term_id ] = $is_admin || YoOhw_Shortcode::user_can_access_category_effective(
+			$allowed_by_id[ (int) $category->term_id ] = $manage_categories || YoOhw_Shortcode::user_can_access_category_effective(
 				$user_codes,
 				(int) $category->term_id,
 				$user_id
