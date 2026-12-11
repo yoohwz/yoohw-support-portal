@@ -100,7 +100,8 @@ foreach ( $tables as $table ) {
 }
 $token = 'ysp-admin-' . strtolower( wp_generate_password( 10, false, false ) );
 add_filter( 'pre_wp_mail', '__return_true' );
-add_filter( 'pre_option_timezone_string', static function (): string { return 'Asia/Ho_Chi_Minh'; } );
+$site_timezone = 'Asia/Ho_Chi_Minh';
+add_filter( 'pre_option_timezone_string', static function () use ( &$site_timezone ): string { return $site_timezone; } );
 $assert( false !== $wpdb->query( 'START TRANSACTION' ), 'Could not start fixture transaction.' );
 try {
 	$viewers = [];
@@ -154,6 +155,12 @@ try {
 	$date_filtered = $read( [ 's' => $token, 'm' => '202308' ] );
 	$assert( str_contains( $date_filtered, 'All dates' ) && str_contains( $date_filtered, 'value="202307"' ) && str_contains( $date_filtered, 'value="202308"' ), 'The date picker lists months in site time.' );
 	$assert( str_contains( $date_filtered, "$token topic 02" ) && ! str_contains( $date_filtered, "$token topic 01" ) && 1 === substr_count( $date_filtered, 'class="row-title"' ), 'The date filter uses site month boundaries.' );
+	$site_timezone = 'America/Asuncion';
+	$assert( false !== $wpdb->update( YoOhw_Support_Database::topics_table(), [ 'created_at' => '2023-11-01 02:55:00' ], [ 'id' => $topics[2] ] ), 'Create a topic shortly before local November.' );
+	$assert( false !== $wpdb->update( YoOhw_Support_Database::topics_table(), [ 'created_at' => '2023-11-01 03:15:00' ], [ 'id' => $topics[3] ] ), 'Create a topic shortly after local November.' );
+	$dst_filtered = $read( [ 's' => $token, 'm' => '202310' ] );
+	$assert( str_contains( $dst_filtered, "$token topic 03" ) && ! str_contains( $dst_filtered, "$token topic 04" ), 'The DST gap at the start of October must not shift the November boundary.' );
+	$site_timezone = 'Asia/Ho_Chi_Minh';
 	$assert( ! str_contains( $first_page, 'Bulk actions' ) && ! str_contains( $first_page, 'name="topic_ids[]"' ), 'View-only staff cannot see the bulk controls.' );
 	$sorted = $read( [ 's' => $token, 'orderby' => 'title', 'order' => 'asc' ] );
 	$assert( strpos( $sorted, "$token topic 01" ) < strpos( $sorted, "$token topic 02" ), 'The Title column can sort ascending.' );

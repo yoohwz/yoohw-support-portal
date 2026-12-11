@@ -126,7 +126,7 @@ class YoOhw_Support_Topics_List_Table extends WP_List_Table {
 			$local                  = DateTimeImmutable::createFromFormat( '!Ym', $this->filters['month'], wp_timezone() );
 			$utc                    = new DateTimeZone( 'UTC' );
 			$args['created_from']   = $local->setTimezone( $utc )->format( 'Y-m-d H:i:s' );
-			$args['created_before'] = $local->modify( '+1 month' )->setTimezone( $utc )->format( 'Y-m-d H:i:s' );
+			$args['created_before'] = $local->modify( 'first day of next month' )->setTime( 0, 0 )->setTimezone( $utc )->format( 'Y-m-d H:i:s' );
 		}
 		$result = YoOhw_Support_Database::query_topics( $args );
 		if ( $result['max_pages'] > 0 && $this->page_number > $result['max_pages'] ) {
