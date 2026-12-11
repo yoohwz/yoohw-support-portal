@@ -1580,7 +1580,8 @@
 	overflow: hidden;
 }
 
-.yoohw-reply-form-panel .comment-respond {
+.yoohw-reply-form-panel .comment-respond,
+.yoohw-reply-form-content {
 	padding: 22px;
 }
 
