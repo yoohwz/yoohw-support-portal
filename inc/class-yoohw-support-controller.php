@@ -182,14 +182,16 @@ class YoOhw_Support_Controller {
 		$cards[] = [
 			'icon'        => 'message-square',
 			'title'       => __( 'My topics', 'yoohw-support-portal' ),
-			'description' => __( 'Review active, waiting, and resolved conversations.', 'yoohw-support-portal' ),
+			'description' => __( 'Review open and resolved conversations.', 'yoohw-support-portal' ),
 			'url'         => YoOhw_Support_Router::url( 'topics' ),
 		];
 
 		$cards[] = [
 			'icon'        => 'square-pen',
 			'title'       => __( 'Add new', 'yoohw-support-portal' ),
-			'description' => __( 'Create a support topic with attachments and context.', 'yoohw-support-portal' ),
+			'description' => YoOhw_Support_Settings::uploads_enabled( 'topic' )
+				? __( 'Create a support topic with attachments and context.', 'yoohw-support-portal' )
+				: __( 'Create a support topic and describe what you need help with.', 'yoohw-support-portal' ),
 			'url'         => YoOhw_Support_Router::url( 'new' ),
 		];
 
