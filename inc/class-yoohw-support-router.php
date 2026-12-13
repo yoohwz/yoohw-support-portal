@@ -35,7 +35,7 @@ class YoOhw_Support_Router {
 
 		self::register_rewrite_rules();
 		flush_rewrite_rules( false );
-		update_option( 'yoohw_support_routes_version', self::ROUTES_VERSION, false );
+		update_option( 'yoohw_support_routes_version', self::rules_version(), false );
 	}
 
 	public static function deactivate(): void {
@@ -80,12 +80,16 @@ class YoOhw_Support_Router {
 			return;
 		}
 
-		if ( get_option( 'yoohw_support_routes_version' ) === self::ROUTES_VERSION ) {
+		if ( get_option( 'yoohw_support_routes_version' ) === self::rules_version() ) {
 			return;
 		}
 
 		flush_rewrite_rules( false );
-		update_option( 'yoohw_support_routes_version', self::ROUTES_VERSION, false );
+		update_option( 'yoohw_support_routes_version', self::rules_version(), false );
+	}
+
+	private static function rules_version(): string {
+		return self::ROUTES_VERSION . ':' . ( self::uses_isolated_routes() ? 'isolated' : 'wordpress' );
 	}
 
 	public static function register_query_vars( array $vars ): array {
@@ -315,20 +319,7 @@ class YoOhw_Support_Router {
 			return;
 		}
 
-		$legacy_paths = [
-			'support'         => 'dashboard',
-			'support/topics'  => 'topics',
-			'support/posts'   => 'topics',
-			'support/new'     => 'new',
-			'support/add-new' => 'new',
-			'support/login'   => 'login',
-			'support/lost-password' => 'lost-password',
-			'support/reset-password' => 'reset-password',
-			'support/topic-published' => 'topic-published',
-			'posts'           => 'topics',
-			'add-new'         => 'new',
-		];
-		$legacy_paths = apply_filters( 'yoohw_support_legacy_route_redirects', $legacy_paths );
+		$legacy_paths = self::legacy_route_redirects();
 
 		if ( self::is_legacy_topic_path( $path ) ) {
 			$redirect = self::topic_url_by_key( basename( $path ) );
@@ -367,6 +358,23 @@ class YoOhw_Support_Router {
 			wp_safe_redirect( $redirect, 301 );
 			exit;
 		}
+	}
+
+	private static function legacy_route_redirects(): array {
+		$paths = [
+			'support'         => 'dashboard',
+			'support/topics'  => 'topics',
+			'support/posts'   => 'topics',
+			'support/new'     => 'new',
+			'support/add-new' => 'new',
+			'support/login'   => 'login',
+			'support/lost-password' => 'lost-password',
+			'support/reset-password' => 'reset-password',
+			'support/topic-published' => 'topic-published',
+			'posts'           => 'topics',
+			'add-new'         => 'new',
+		];
+		return apply_filters( 'yoohw_support_legacy_route_redirects', $paths );
 	}
 
 	public static function template_include( string $template ): string {
@@ -413,7 +421,7 @@ class YoOhw_Support_Router {
 		return $args ? add_query_arg( $args, $url ) : $url;
 	}
 
-	public static function route_paths(): array {
+	public static function route_paths( ?string $mode = null ): array {
 		$paths = [
 			'dashboard'      => '',
 			'topics'         => 'topics',
@@ -426,7 +434,8 @@ class YoOhw_Support_Router {
 
 		$paths = apply_filters( 'yoohw_support_route_paths', $paths );
 
-		if ( ! self::uses_isolated_routes() ) {
+		$isolated_mode = null === $mode ? self::uses_isolated_routes() : YoOhw_Support_Settings::STORAGE_ISOLATED === $mode;
+		if ( ! $isolated_mode ) {
 			return $paths;
 		}
 
@@ -448,6 +457,39 @@ class YoOhw_Support_Router {
 		}
 
 		return $isolated;
+	}
+
+	/** Does this proposed mode reserve a non-home URL currently used by site content? */
+	public static function reserves_content_url( string $url, string $mode, ?WP_Post $page = null ): bool {
+		$path = self::relative_url_path( $url );
+		if ( '' === $path || wp_parse_url( $url, PHP_URL_HOST ) !== wp_parse_url( home_url(), PHP_URL_HOST ) ) {
+			return false; // The WordPress-mode choice explains the homepage replacement separately.
+		}
+		foreach ( self::route_paths( $mode ) as $route ) {
+			if ( $path === self::normalize_route_path( (string) $route ) ) {
+				return true;
+			}
+		}
+		$topic_base = preg_quote( self::topic_path_base( $mode ), '#' );
+		if ( preg_match( '#^' . $topic_base . '/[^/]+$#', $path ) ) {
+			return true;
+		}
+		if ( YoOhw_Support_Settings::STORAGE_ISOLATED === $mode ) {
+			return (bool) preg_match( '#^support/customers/[0-9]+$#', $path );
+		}
+		if ( self::is_workspace_route_path( $path ) ) {
+			return false;
+		}
+		$legacy = self::legacy_route_redirects();
+		if ( isset( $legacy[ $path ] ) || preg_match( '#^support/' . $topic_base . '/[^/]+$#', $path ) ) {
+			return true;
+		}
+		if ( ! $page || 'page' !== $page->post_type ) {
+			return false;
+		}
+		$matches = array_merge( [ 'posts', 'add-new', 'login', 'lost-password', 'reset-password', 'topic-published' ], array_keys( $legacy ) );
+		return in_array( $page->post_name, $matches, true ) || in_array( $page->post_title, $matches, true )
+			|| ( 'page' === get_option( 'show_on_front' ) && (int) get_option( 'page_for_posts' ) === (int) $page->ID );
 	}
 
 	public static function topic_url( $post ): string {
@@ -494,8 +536,8 @@ class YoOhw_Support_Router {
 		add_rewrite_rule( $regex, 'index.php?' . self::QUERY_VAR_VIEW . '=' . $view, 'top' );
 	}
 
-	private static function topic_path_base(): string {
-		if ( self::uses_isolated_routes() ) {
+	private static function topic_path_base( ?string $mode = null ): string {
+		if ( null === $mode ? self::uses_isolated_routes() : YoOhw_Support_Settings::STORAGE_ISOLATED === $mode ) {
 			return 'support/topics';
 		}
 

@@ -75,7 +75,7 @@ Topic details and replies open in the dedicated portal. See the FAQ for theme se
 == Installation ==
 
 1. Install Support Portal from Plugins > Add New, or upload the plugin ZIP, then activate it.
-2. Complete the first-run setup wizard and choose your storage mode.
+2. Open **Plugins > Installed Plugins > Support Portal > Run setup**. Review the URL check and choose a storage mode. If you choose isolated storage, add an available support category with an access method to finish setup.
 3. Open Settings > Support Portal > General to configure appearance, support features, and topic lifecycle settings.
 4. Review the Emails tab and verify that your hosting supports private attachment storage if you need uploads.
 5. Create or assign customer and staff accounts. Configure support capabilities and category access as needed.

@@ -9,7 +9,7 @@ class YoOhw_Support_Site_Check {
 	const OPTION_NAME             = 'yoohw_support_portal_site_check';
 	const NOTICE_DISMISSED_OPTION = 'yoohw_support_portal_site_check_notice_dismissed';
 	const PANEL_HIDDEN_USER_META  = 'yoohw_support_portal_setup_panel_hidden';
-	const SCAN_VERSION            = '20260709-1';
+	const SCAN_VERSION            = '20260709-2';
 
 	const ACTION_ENABLE        = 'yoohw_support_portal_enable_dedicated_mode';
 	const ACTION_RESCAN        = 'yoohw_support_portal_rescan_site';
@@ -123,18 +123,8 @@ class YoOhw_Support_Site_Check {
 
 					<div class="yoohw-site-check-actions">
 						<?php self::render_action_button( self::ACTION_RESCAN, __( 'Scan again', 'yoohw-support-portal' ), 'secondary' ); ?>
-						<?php if ( $starter_items ) : ?>
-							<?php
-							self::render_action_button(
-								self::ACTION_CLEAN_STARTER,
-								__( 'Remove sample content', 'yoohw-support-portal' ),
-								'secondary',
-								__( 'Remove the WordPress starter post, sample page, default comment, and privacy policy draft detected by this scan?', 'yoohw-support-portal' )
-							);
-							?>
-						<?php endif; ?>
 						<?php if ( ! $mode_enabled ) : ?>
-							<?php self::render_action_button( self::ACTION_ENABLE, __( 'Enable portal mode', 'yoohw-support-portal' ), 'primary' ); ?>
+							<a class="button button-primary" href="<?php echo esc_url( YoOhw_Support_Setup_Wizard::url() ); ?>"><?php esc_html_e( 'Run setup', 'yoohw-support-portal' ); ?></a>
 						<?php endif; ?>
 					</div>
 				</div>
@@ -155,14 +145,24 @@ class YoOhw_Support_Site_Check {
 					<p>
 						<?php
 						echo esc_html__(
-							'These items are created by WordPress during installation and are safe to remove before launching a dedicated support portal.',
+							'Review these items in WordPress before deciding whether to keep them.',
 							'yoohw-support-portal'
 						);
 						?>
 					</p>
 					<ul>
 						<?php foreach ( $starter_items as $item ) : ?>
-							<li><?php echo esc_html( $item['message'] ); ?></li>
+							<?php
+							$edit_url = 'comment' === $item['object_type']
+								? get_edit_comment_link( $item['comment_id'] )
+								: get_edit_post_link( $item['post_id'] );
+							?>
+							<li>
+								<?php echo esc_html( $item['message'] ); ?>
+								<?php if ( $edit_url ) : ?>
+									<a href="<?php echo esc_url( $edit_url ); ?>"><?php esc_html_e( 'Review', 'yoohw-support-portal' ); ?></a>
+								<?php endif; ?>
+							</li>
 						<?php endforeach; ?>
 					</ul>
 				</div>
@@ -217,17 +217,17 @@ class YoOhw_Support_Site_Check {
 			return;
 		}
 
-		$setup_url = self::settings_url();
+		$setup_url = $mode_enabled ? self::settings_url() : YoOhw_Support_Setup_Wizard::url();
 
 		if ( ! $mode_enabled ) {
 			$message = __(
-				'Support Portal is active, but Dedicated Portal Mode is disabled. Review the site scan before allowing the plugin to take over the frontend.',
+				'Choose a storage mode in the setup wizard when you are ready to enable the portal.',
 				'yoohw-support-portal'
 			);
 			$class = 'notice notice-warning';
 		} elseif ( $starter_items && ! empty( $result['compatible'] ) ) {
 			$message = __(
-				'Support Portal found WordPress starter content. This is normal on a new install; open setup if you want to remove it.',
+				'Support Portal found possible WordPress starter content. You can review these items in settings.',
 				'yoohw-support-portal'
 			);
 			$class = 'notice notice-info';
@@ -246,19 +246,6 @@ class YoOhw_Support_Site_Check {
 				<a class="button button-primary" href="<?php echo esc_url( $setup_url ); ?>">
 					<?php esc_html_e( 'Open setup', 'yoohw-support-portal' ); ?>
 				</a>
-				<?php if ( ! $mode_enabled ) : ?>
-					<?php self::render_action_button( self::ACTION_ENABLE, __( 'Enable anyway', 'yoohw-support-portal' ), 'secondary' ); ?>
-				<?php endif; ?>
-				<?php if ( $starter_items ) : ?>
-					<?php
-					self::render_action_button(
-						self::ACTION_CLEAN_STARTER,
-						__( 'Remove sample content', 'yoohw-support-portal' ),
-						'secondary',
-						__( 'Remove the WordPress starter post, sample page, default comment, and privacy policy draft detected by this scan?', 'yoohw-support-portal' )
-					);
-					?>
-				<?php endif; ?>
 				<?php self::render_action_button( self::ACTION_DISMISS, __( 'Dismiss', 'yoohw-support-portal' ), 'link' ); ?>
 			</div>
 		</div>
@@ -267,31 +254,7 @@ class YoOhw_Support_Site_Check {
 
 	public static function handle_enable_dedicated_mode(): void {
 		self::verify_action_request( self::ACTION_ENABLE );
-
-		if ( ! class_exists( 'YoOhw_Support_Settings' ) ) {
-			include_once YOOHW_SUPPORT_PORTAL_PATH . 'inc/class-yoohw-support-settings.php';
-		}
-
-		$settings = YoOhw_Support_Settings::get();
-		$settings['dedicated_portal_mode'] = in_array(
-			YoOhw_Support_Settings::storage_mode(),
-			[ YoOhw_Support_Settings::STORAGE_WORDPRESS, YoOhw_Support_Settings::STORAGE_ISOLATED ],
-			true
-		)
-			? YoOhw_Support_Settings::storage_mode()
-			: YoOhw_Support_Settings::STORAGE_WORDPRESS;
-		$settings['enable_page_ui']        = '1';
-
-		update_option( YoOhw_Support_Settings::OPTION_NAME, $settings, false );
-		delete_option( self::NOTICE_DISMISSED_OPTION );
-
-		if ( ! class_exists( 'YoOhw_Support_Router' ) ) {
-			include_once YOOHW_SUPPORT_PORTAL_PATH . 'inc/class-yoohw-support-router.php';
-		}
-
-		YoOhw_Support_Router::activate();
-
-		wp_safe_redirect( add_query_arg( 'yoohw_portal_setup', 'enabled', self::settings_url() ) );
+		wp_safe_redirect( YoOhw_Support_Setup_Wizard::url() );
 		exit;
 	}
 
@@ -306,23 +269,7 @@ class YoOhw_Support_Site_Check {
 
 	public static function handle_clean_starter_content(): void {
 		self::verify_action_request( self::ACTION_CLEAN_STARTER );
-
-		$result        = self::get_result( true );
-		$starter_items = self::result_items( $result, 'starter_content' );
-		$deleted       = self::delete_starter_content( $starter_items );
-
-		self::store_result( self::scan() );
-		delete_option( self::NOTICE_DISMISSED_OPTION );
-
-		wp_safe_redirect(
-			add_query_arg(
-				[
-					'yoohw_portal_setup'   => 'starter_cleaned',
-					'yoohw_starter_removed' => $deleted,
-				],
-				self::settings_url()
-			)
-		);
+		wp_safe_redirect( self::settings_url() );
 		exit;
 	}
 
@@ -350,7 +297,7 @@ class YoOhw_Support_Site_Check {
 		exit;
 	}
 
-	public static function scan(): array {
+	public static function scan( ?array $route_conflicts = null ): array {
 		$issues   = [];
 		$warnings = [];
 
@@ -367,7 +314,7 @@ class YoOhw_Support_Site_Check {
 		$non_default_posts    = self::filter_default_posts( $post_ids, 'post' );
 		$non_default_pages    = self::filter_default_posts( $page_ids, 'page' );
 		$non_default_comments = self::filter_default_comments( $comment_ids );
-		$route_conflicts      = self::route_conflicts();
+		$route_conflicts      = $route_conflicts ?? self::route_conflicts( YoOhw_Support_Settings::storage_mode() );
 		$cpt_counts           = self::public_custom_post_type_counts();
 
 		if ( $non_default_posts ) {
@@ -433,7 +380,7 @@ class YoOhw_Support_Site_Check {
 				'route_conflicts',
 				sprintf(
 					/* translators: %s: comma-separated page paths. */
-					__( 'Existing pages conflict with portal routes: %s.', 'yoohw-support-portal' ),
+					__( 'Existing content conflicts with portal routes: %s.', 'yoohw-support-portal' ),
 					implode( ', ', $route_conflicts )
 				)
 			);
@@ -678,7 +625,7 @@ class YoOhw_Support_Site_Check {
 		$is_known_title = in_array( $title, array_unique( [ 'hello world', 'hello world!', $core_title ] ), true );
 		$has_core_copy  = false !== strpos( $content, 'welcome to wordpress' ) || false !== strpos( $content, 'this is your first post' ) || ( '' !== $core_content && false !== strpos( $content, $core_content ) );
 
-		if ( $is_known_slug && ( $is_known_title || $has_core_copy || self::post_dates_match( $post ) ) ) {
+		if ( $is_known_slug && $is_known_title && $has_core_copy && self::post_dates_match( $post ) ) {
 			return true;
 		}
 
@@ -699,7 +646,7 @@ class YoOhw_Support_Site_Check {
 		$is_known_title = in_array( $title, array_unique( [ 'sample page', $core_title ] ), true );
 		$has_core_copy  = false !== strpos( $content, 'this is an example page' ) || false !== strpos( $content, 'as a new wordpress user' );
 
-		if ( $is_known_slug && ( $is_known_title || $has_core_copy || self::post_dates_match( $post ) ) ) {
+		if ( $is_known_slug && $is_known_title && $has_core_copy && self::post_dates_match( $post ) ) {
 			return true;
 		}
 
@@ -741,27 +688,56 @@ class YoOhw_Support_Site_Check {
 		return false;
 	}
 
-	private static function route_conflicts(): array {
-		$conflicts = [];
-		$paths     = class_exists( 'YoOhw_Support_Router' ) ? YoOhw_Support_Router::route_paths() : [];
+	/** Find published content whose URL is reserved by a proposed mode. */
+	public static function route_conflicts( string $mode ): array {
+		return self::route_conflicts_for_modes( [ $mode ] )[ $mode ];
+	}
 
-		foreach ( $paths as $path ) {
-			$path = trim( (string) $path, '/' );
-
-			if ( '' === $path ) {
+	public static function route_conflicts_for_modes( array $modes ): array {
+		$types = array_filter( get_post_types( [], 'objects' ), 'is_post_type_viewable' );
+		unset( $types['attachment'] );
+		$conflicts = array_fill_keys( $modes, [] );
+		$page      = 1;
+		foreach ( $types as $type ) {
+			if ( ! $type->has_archive ) {
 				continue;
 			}
-
-			if ( get_page_by_path( $path ) ) {
-				$conflicts[] = '/' . $path . '/';
+			$url = get_post_type_archive_link( $type->name );
+			foreach ( $modes as $mode ) {
+				if ( $url && YoOhw_Support_Router::reserves_content_url( $url, $mode ) ) {
+					$conflicts[ $mode ][] = wp_parse_url( $url, PHP_URL_PATH );
+				}
 			}
 		}
-
-		if ( get_page_by_path( 'topic' ) ) {
-			$conflicts[] = '/topic/';
+		do {
+			$posts = get_posts( [
+				'post_type'      => array_keys( $types ),
+				'post_status'    => 'publish',
+				'posts_per_page' => 200,
+				'paged'          => $page++,
+				'orderby'        => 'ID',
+				'order'          => 'ASC',
+			] );
+			foreach ( $posts as $post ) {
+				$urls = [ get_permalink( $post ) ];
+				if ( 'page' === $post->post_type ) {
+					$urls[] = home_url( '/' . get_page_uri( $post ) . '/' );
+				}
+				foreach ( array_filter( array_unique( $urls ) ) as $url ) {
+					foreach ( $modes as $mode ) {
+						if ( YoOhw_Support_Router::reserves_content_url( $url, $mode, $post ) ) {
+							$conflicts[ $mode ][] = wp_parse_url( $url, PHP_URL_PATH );
+						}
+					}
+				}
+			}
+		} while ( 200 === count( $posts ) );
+		foreach ( $modes as $mode ) {
+			$paths = array_values( array_unique( array_filter( $conflicts[ $mode ] ) ) );
+			sort( $paths );
+			$conflicts[ $mode ] = $paths;
 		}
-
-		return array_values( array_unique( $conflicts ) );
+		return $conflicts;
 	}
 
 	private static function public_custom_post_type_counts(): array {
@@ -951,51 +927,6 @@ class YoOhw_Support_Site_Check {
 		);
 	}
 
-	private static function delete_starter_content( array $items ): int {
-		$deleted = 0;
-
-		foreach ( $items as $item ) {
-			if ( ( $item['object_type'] ?? '' ) !== 'comment' ) {
-				continue;
-			}
-
-			$comment_id = isset( $item['comment_id'] ) ? absint( $item['comment_id'] ) : 0;
-			$comment    = $comment_id ? get_comment( $comment_id ) : null;
-
-			if ( $comment && self::is_default_wordpress_comment( $comment ) && wp_delete_comment( $comment_id, true ) ) {
-				$deleted++;
-			}
-		}
-
-		foreach ( $items as $item ) {
-			if ( ( $item['object_type'] ?? '' ) !== 'post' ) {
-				continue;
-			}
-
-			$post_id = isset( $item['post_id'] ) ? absint( $item['post_id'] ) : 0;
-			$post    = $post_id ? get_post( $post_id ) : null;
-
-			if ( ! $post ) {
-				continue;
-			}
-
-			$starter_type = self::wordpress_starter_post_type( $post, $post->post_type );
-
-			if ( '' === $starter_type ) {
-				continue;
-			}
-
-			if ( 'privacy_policy' === $starter_type && (int) get_option( 'wp_page_for_privacy_policy', 0 ) === $post_id ) {
-				update_option( 'wp_page_for_privacy_policy', 0, false );
-			}
-
-			if ( wp_delete_post( $post_id, true ) ) {
-				$deleted++;
-			}
-		}
-
-		return $deleted;
-	}
 
 	private static function normalize_content_match_value( string $value ): string {
 		return strtolower( trim( wp_strip_all_tags( $value ) ) );

@@ -13,6 +13,7 @@ class YoOhw_Support_Settings {
 
 	const OPTION_NAME        = 'yoohw_support_portal_settings';
 	const LEGACY_OPTION_NAME = 'yoohw_support_center_settings';
+	private static $wizard_update = false;
 	const CREDIT_URL         = 'https://yoohw.com';
 	const STORAGE_WORDPRESS  = 'wordpress';
 	const STORAGE_ISOLATED   = 'isolated';
@@ -338,7 +339,7 @@ class YoOhw_Support_Settings {
 	public static function dedicated_portal_mode_enabled(): bool {
 		$settings = self::get();
 
-		return ! empty( $settings['dedicated_portal_mode'] );
+		return in_array( $settings['dedicated_portal_mode'], [ self::STORAGE_WORDPRESS, self::STORAGE_ISOLATED, '1', 1, true ], true );
 	}
 
 	public static function storage_mode(): string {
@@ -564,9 +565,28 @@ class YoOhw_Support_Settings {
 		);
 	}
 
+	/** Persist the mode selected by the nonce-checked wizard without processing a General form. */
+	public static function save_wizard_mode( string $mode ): bool {
+		if ( ! in_array( $mode, [ self::STORAGE_WORDPRESS, self::STORAGE_ISOLATED ], true ) ) {
+			return false;
+		}
+		$settings = self::get();
+		$settings['dedicated_portal_mode'] = $mode;
+		self::$wizard_update = true;
+		try {
+			update_option( self::OPTION_NAME, $settings, false );
+		} finally {
+			self::$wizard_update = false;
+		}
+		return $mode === self::get()['dedicated_portal_mode'];
+	}
+
 	public static function sanitize( $value ): array {
 		$clean    = [];
 		$value    = is_array( $value ) ? $value : [];
+		if ( self::$wizard_update ) {
+			return $value;
+		}
 		$defaults = self::defaults();
 		$current  = self::get();
 		$tab      = isset( $value['_tab'] ) && is_string( $value['_tab'] ) ? $value['_tab'] : '';
@@ -586,11 +606,26 @@ class YoOhw_Support_Settings {
 			$clean[ $key ] = esc_url_raw( $url );
 		}
 
-		$storage_mode = sanitize_key( (string) ( $value['dedicated_portal_mode'] ?? $current['dedicated_portal_mode'] ) );
-		$clean['dedicated_portal_mode'] = in_array( $storage_mode, [ self::STORAGE_WORDPRESS, self::STORAGE_ISOLATED ], true )
-			? $storage_mode
-			: self::STORAGE_WORDPRESS;
-		$clean['enable_page_ui']        = ! empty( $value['enable_page_ui'] ) ? '1' : '0';
+		$active_mode  = self::dedicated_portal_mode_enabled() ? self::storage_mode() : '0';
+		$storage_mode = isset( $value['dedicated_portal_mode'] ) && is_string( $value['dedicated_portal_mode'] )
+			? sanitize_key( $value['dedicated_portal_mode'] ) : $active_mode;
+		$clean['dedicated_portal_mode'] = $active_mode;
+		$modes = [ self::STORAGE_WORDPRESS, self::STORAGE_ISOLATED ];
+		if ( $active_mode !== $storage_mode && in_array( $active_mode, $modes, true ) && in_array( $storage_mode, $modes, true ) ) {
+			$conflicts = YoOhw_Support_Site_Check::route_conflicts( $storage_mode );
+			if ( $conflicts ) {
+				add_settings_error( 'yoohw_support_portal', 'portal_route_conflict', sprintf(
+					/* translators: %s: comma-separated existing website paths. */
+					__( 'The storage mode was not changed because these URLs are already in use: %s', 'yoohw-support-portal' ),
+					implode( ', ', $conflicts )
+				) );
+			} else {
+				$clean['dedicated_portal_mode'] = $storage_mode;
+			}
+		}
+		$clean['enable_page_ui'] = self::STORAGE_WORDPRESS === $active_mode
+			? ( ! empty( $value['enable_page_ui'] ) ? '1' : '0' )
+			: $current['enable_page_ui'];
 		$clean['show_footer_credit']    = ! empty( $value['show_footer_credit'] ) ? '1' : '0';
 
 		foreach ( self::ui_color_fields() as $key => $field ) {
@@ -783,7 +818,7 @@ class YoOhw_Support_Settings {
 
 	public static function render_storage_mode_field( array $args ): void {
 		$key      = isset( $args['key'] ) ? sanitize_key( $args['key'] ) : 'dedicated_portal_mode';
-		$mode     = self::storage_mode();
+		$mode     = self::dedicated_portal_mode_enabled() ? self::storage_mode() : '0';
 		$name     = self::OPTION_NAME . '[' . $key . ']';
 		$choices  = [
 			self::STORAGE_ISOLATED  => [
@@ -798,7 +833,13 @@ class YoOhw_Support_Settings {
 			],
 		];
 		?>
-		<fieldset class="yoohw-storage-mode-options">
+		<?php if ( ! self::dedicated_portal_mode_enabled() ) : ?>
+			<p>
+				<?php esc_html_e( 'The portal is off. Choose a storage mode in the setup wizard to enable it.', 'yoohw-support-portal' ); ?>
+				<a class="button" href="<?php echo esc_url( YoOhw_Support_Setup_Wizard::url() ); ?>"><?php esc_html_e( 'Run setup', 'yoohw-support-portal' ); ?></a>
+			</p>
+		<?php endif; ?>
+		<fieldset class="yoohw-storage-mode-options" <?php disabled( ! self::dedicated_portal_mode_enabled() ); ?>>
 			<legend class="screen-reader-text"><?php esc_html_e( 'Dedicated portal data mode', 'yoohw-support-portal' ); ?></legend>
 			<?php foreach ( $choices as $value => $choice ) : ?>
 				<label class="yoohw-storage-mode-option">
@@ -990,7 +1031,7 @@ class YoOhw_Support_Settings {
 				<ul class="ul-disc">
 					<li><?php esc_html_e( 'Exclude these pages from page, CDN, and builder caches for every visitor. Builders must render shortcodes on the server before footer scripts; cached HTML and client-side insertion are not supported.', 'yoohw-support-portal' ); ?></li>
 					<li><?php esc_html_e( 'Topic details, replies, new-topic links, and successful topic submissions open the existing portal. Authentication rules and redirects remain unchanged.', 'yoohw-support-portal' ); ?></li>
-					<li><?php esc_html_e( 'Portal and embedded components share Support features settings, colors, and fonts. Isolated storage does not support file uploads.', 'yoohw-support-portal' ); ?></li>
+					<li><?php esc_html_e( 'Portal and embedded components share Support features settings, colors, and fonts. Both storage modes support protected uploads when uploads are enabled for the selected mode.', 'yoohw-support-portal' ); ?></li>
 				</ul>
 			</div>
 		</div>
@@ -1069,14 +1110,8 @@ class YoOhw_Support_Settings {
 			return;
 		}
 
-		if ( $new_enabled && class_exists( 'YoOhw_Support_Router' ) ) {
-			YoOhw_Support_Router::register_rewrite_rules();
-			update_option( 'yoohw_support_routes_version', YoOhw_Support_Router::ROUTES_VERSION, false );
-		} else {
-			delete_option( 'yoohw_support_routes_version' );
-		}
-
-		flush_rewrite_rules( false );
+		// The next request registers only the new mode's rules before rebuilding.
+		delete_option( 'yoohw_support_routes_version' );
 	}
 
 	public static function maybe_install_isolated_storage_on_add( $option_name, $value ): void {
