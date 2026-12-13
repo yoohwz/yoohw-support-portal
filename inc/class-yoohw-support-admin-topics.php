@@ -381,9 +381,9 @@ class YoOhw_Support_Admin_Topics {
 		$content = wp_kses_post( $content );
 
 		if ( ! $reply ) {
-			$created = YoOhw_Support_Database::create_reply( [ 'topic_id' => $topic['id'], 'author_id' => get_current_user_id(), 'content' => $content ] );
+			$created = YoOhw_Isolated_Attachments::submit( 'reply', [ 'topic_id' => $topic['id'], 'author_id' => get_current_user_id(), 'content' => $content ] );
 			if ( is_wp_error( $created ) ) {
-				wp_die( esc_html( $created->get_error_message() ), '', [ 'response' => 409, 'back_link' => true ] );
+				YoOhw_Isolated_Attachments::submission_error( $created, 409 );
 			}
 			return $created;
 		}
@@ -593,6 +593,7 @@ class YoOhw_Support_Admin_Topics {
 			<article class="yoohw-topic-panel" aria-labelledby="yoohw-topic-original-heading">
 				<h2 id="yoohw-topic-original-heading"><?php esc_html_e( 'Original message', 'yoohw-support-portal' ); ?></h2>
 				<?php self::render_message( $topic ); ?>
+				<?php if ( ! $trashed ) { YoOhw_Isolated_Attachments::output( $topic['id'], 0, $topic['private_files'] ); } ?>
 			</article>
 			<section class="yoohw-topic-replies" aria-labelledby="yoohw-topic-replies-heading">
 				<div class="yoohw-topic-detail-header">
@@ -632,6 +633,7 @@ class YoOhw_Support_Admin_Topics {
 										<?php endif; ?>
 									</header>
 									<?php self::render_message( $reply ); ?>
+									<?php if ( ! $trashed && ! $reply_trashed && 'approved' === $reply['moderation_status'] ) { YoOhw_Isolated_Attachments::output( $topic['id'], $reply['id'], $reply['private_files'] ); } ?>
 									<?php if ( $can_manage && ! $trashed ) : ?>
 										<?php self::render_reply_actions( $topic['id'], $reply, $reply_trashed ); ?>
 									<?php endif; ?>
@@ -745,7 +747,7 @@ class YoOhw_Support_Admin_Topics {
 		<div class="wrap yoohw-topic-detail">
 			<h1><?php echo esc_html( $reply ? __( 'Edit reply', 'yoohw-support-portal' ) : __( 'Reply in wp-admin', 'yoohw-support-portal' ) ); ?></h1>
 			<p><a href="<?php echo esc_url( $return ); ?>"><?php echo esc_html( $topic['title'] ); ?></a></p>
-			<form method="post" action="<?php echo esc_url( self::page_url() ); ?>">
+			<form method="post" enctype="multipart/form-data" action="<?php echo esc_url( self::page_url() ); ?>">
 				<?php wp_nonce_field( "yoohw_reply_{$topic['id']}_{$reply_id}", 'yoohw_reply_nonce' ); ?>
 				<input type="hidden" name="return_topic" value="<?php echo esc_attr( $topic['id'] ); ?>">
 				<?php if ( $reply ) : ?>
@@ -755,6 +757,16 @@ class YoOhw_Support_Admin_Topics {
 					<p><label for="yoohw_reply_content"><strong><?php esc_html_e( 'Message', 'yoohw-support-portal' ); ?></strong></label></p>
 					<?php wp_editor( $reply['content'] ?? '', 'yoohw_reply_content', YoOhw_Support_Composer::editor_settings( 'yoohw_reply_content' ) ); ?>
 				</div>
+				<?php if ( ! $reply && YoOhw_Support_Settings::uploads_enabled( 'reply' ) ) : ?>
+					<p>
+						<label for="yoohw_admin_reply_files"><strong><?php esc_html_e( 'Attachments', 'yoohw-support-portal' ); ?></strong></label><br>
+						<input type="file" id="yoohw_admin_reply_files" name="yoohw_attachments[]" multiple accept="<?php echo esc_attr( YoOhw_Support_Settings::attachment_accept() ); ?>">
+						<span class="description"><?php
+							/* translators: 1: Maximum attachment count, 2: Maximum size per attachment. */
+							printf( esc_html__( 'Up to %1$d files, %2$s each', 'yoohw-support-portal' ), absint( YoOhw_Support_Settings::attachment_max_count() ), esc_html( size_format( YoOhw_Support_Settings::attachment_max_bytes() ) ) );
+						?></span>
+					</p>
+				<?php endif; ?>
 				<p class="submit">
 					<button type="submit" class="button button-primary" name="yoohw_reply_action" value="<?php echo esc_attr( $reply ? 'edit:' . $reply_id : 'create' ); ?>"><?php echo esc_html( $reply ? __( 'Save changes', 'yoohw-support-portal' ) : __( 'Submit reply', 'yoohw-support-portal' ) ); ?></button>
 					<a class="button" href="<?php echo esc_url( $return ); ?>"><?php esc_html_e( 'Cancel', 'yoohw-support-portal' ); ?></a>

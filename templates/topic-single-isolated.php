@@ -53,6 +53,7 @@ $latest_key  = array_key_last( $replies );
 		<?php endif; ?>
 	</header>
 	<div class="yoohw-topic-body"><?php echo apply_filters( 'the_content', $topic['content'] ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped,WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Core content filter produces display HTML. ?></div>
+	<?php YoOhw_Isolated_Attachments::output( $topic['id'], 0, $topic['private_files'] ); ?>
 </article>
 
 <section class="yoohw-replies" id="reply-list" aria-label="<?php esc_attr_e( 'Replies', 'yoohw-support-portal' ); ?>">
@@ -89,6 +90,7 @@ $latest_key  = array_key_last( $replies );
 					<div class="yoohw-reply-bubble">
 						<header class="yoohw-reply-header"<?php if ( $key === $latest_key ) : ?> id="latest-reply"<?php endif; ?>><div class="yoohw-reply-author"><strong><?php echo esc_html( $reply_name ); ?></strong><span class="yoohw-reply-date"><?php YoOhw_Support_Date_Time::output( $reply['created_at'], true ); ?></span></div><span class="yoohw-reply-side"><?php echo esc_html( $is_support ? $labels['support'] : $labels['customer'] ); ?></span></header>
 						<div class="yoohw-reply-content"><?php echo apply_filters( 'the_content', $reply['content'] ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped,WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Core content filter produces display HTML. ?></div>
+						<?php YoOhw_Isolated_Attachments::output( $topic['id'], $reply['id'], $reply['private_files'] ); ?>
 					</div>
 				</article>
 			<?php endforeach; ?>
@@ -108,7 +110,7 @@ $latest_key  = array_key_last( $replies );
 					<h2 class="yoohw-form-title"><?php esc_html_e( 'Add a reply', 'yoohw-support-portal' ); ?></h2>
 				</div>
 			</div>
-			<form class="yoohw-form yoohw-reply-form" method="post" data-yoohw-form="reply">
+			<form class="yoohw-form yoohw-reply-form" method="post" enctype="multipart/form-data" data-yoohw-form="reply">
 				<?php wp_nonce_field( 'yoohw_isolated_reply', 'yoohw_isolated_reply_nonce' ); ?>
 				<input type="hidden" name="yoohw_isolated_reply" value="1">
 				<input type="hidden" name="topic_id" value="<?php echo esc_attr( $topic['id'] ); ?>">
@@ -121,6 +123,7 @@ $latest_key  = array_key_last( $replies );
 						<?php wp_editor( '', 'comment', YoOhw_Support_Composer::editor_settings( 'comment' ) ); ?>
 					</div>
 				</div>
+				<?php YoOhw_Support_Controller::render_attachment_input( 'reply' ); ?>
 				<div class="form-submit yoohw-reply-submit-row">
 					<button type="submit" class="yoohw-button yoohw-button-primary yoohw-reply-submit">
 						<?php YoOhw_Support_Icons::output( 'send' ); ?>

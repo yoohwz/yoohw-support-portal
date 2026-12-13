@@ -156,7 +156,7 @@ class YoOhw_Support_Database {
 				'slug'           => $slug,
 				'content'        => wp_kses_post( (string) ( $data['content'] ?? '' ) ),
 				'status'         => 'open',
-				'attachment_ids' => wp_json_encode( [] ),
+				'attachment_ids' => self::encode_attachments( $data['private_files'] ?? [] ),
 				'created_at'     => $now,
 				'updated_at'     => $now,
 				'mail_due'       => $due,
@@ -196,21 +196,17 @@ class YoOhw_Support_Database {
 
 	public static function update_topic_attachments( int $topic_id, array $attachment_ids ): bool {
 		global $wpdb;
-
 		if ( ! self::schema_is_ready() ) {
 			return false;
 		}
-
-		return false !== $wpdb->update(
-			self::topics_table(),
-			[
-				'attachment_ids' => wp_json_encode( array_values( array_filter( array_map( 'absint', $attachment_ids ) ) ) ),
-				'updated_at'     => current_time( 'mysql', true ),
-			],
-			[ 'id' => absint( $topic_id ), 'trashed_at' => null ],
-			[ '%s', '%s' ],
-			[ '%d' ]
-		);
+		$table = esc_sql( self::topics_table() );
+		return false !== $wpdb->query( $wpdb->prepare(
+			"UPDATE {$table} SET attachment_ids = %s, updated_at = %s
+			WHERE id = %d AND trashed_at IS NULL AND LEFT(LTRIM(COALESCE(attachment_ids, '')), 1) <> '{'",
+			wp_json_encode( array_values( array_filter( array_map( 'absint', $attachment_ids ) ) ) ),
+			current_time( 'mysql', true ),
+			absint( $topic_id )
+		) );
 	}
 
 	public static function update_topic_status( int $topic_id, string $status ): bool {
@@ -305,7 +301,7 @@ class YoOhw_Support_Database {
 				SELECT id, %d, %s, %s, %s, %s, NULLIF(%d, 0), NULLIF(%s, ''), NULLIF(%s, ''), NULLIF(%s, '') FROM {$topics} WHERE id = %d AND status = 'open' AND trashed_at IS NULL LOCK IN SHARE MODE",
 				absint( $data['author_id'] ?? 0 ),
 				wp_kses_post( (string) ( $data['content'] ?? '' ) ),
-				wp_json_encode( [] ),
+				self::encode_attachments( $data['private_files'] ?? [] ),
 				$now,
 				$now,
 				(int) $due,
@@ -792,9 +788,8 @@ class YoOhw_Support_Database {
 		$row['id']             = absint( $row['id'] ?? 0 );
 		$row['author_id']      = absint( $row['author_id'] ?? 0 );
 		$row['category_id']    = absint( $row['category_id'] ?? 0 );
-		$row['attachment_ids'] = self::decode_ids( $row['attachment_ids'] ?? '' );
 
-		return $row;
+		return self::decode_attachments( $row );
 	}
 
 	private static function generate_public_key(): string {
@@ -834,14 +829,51 @@ class YoOhw_Support_Database {
 		$row['id']             = absint( $row['id'] ?? 0 );
 		$row['topic_id']       = absint( $row['topic_id'] ?? 0 );
 		$row['author_id']      = absint( $row['author_id'] ?? 0 );
-		$row['attachment_ids'] = self::decode_ids( $row['attachment_ids'] ?? '' );
 
+		return self::decode_attachments( $row );
+	}
+
+	private static function encode_attachments( array $files ): string {
+		return wp_json_encode( $files ? [ 'isolated_files' => $files ] : [] );
+	}
+
+	private static function decode_attachments( array $row ): array {
+		$value = json_decode( (string) ( $row['attachment_ids'] ?? '' ), true );
+		$row['private_files'] = is_array( $value['isolated_files'] ?? null ) ? $value['isolated_files'] : [];
+		$row['attachment_ids'] = is_array( $value ) && ! array_key_exists( 'isolated_files', $value )
+			? array_values( array_filter( array_map( 'absint', array_filter( $value, 'is_scalar' ) ) ) )
+			: [];
 		return $row;
 	}
 
-	private static function decode_ids( $value ): array {
-		$ids = json_decode( (string) $value, true );
+	/** A failed insert may have been replayed by wpdb. Never discard bytes on an uncertain read. */
+	public static function attachment_manifest_exists( array $files, int $parent_id ): ?bool {
+		global $wpdb;
+		$table = esc_sql( $parent_id ? self::replies_table() : self::topics_table() );
+		$manifest = self::encode_attachments( $files );
+		// Use a locking read of the complete manifest, including rows already moved to Trash.
+		$match = $parent_id
+			? $wpdb->get_var( $wpdb->prepare( "SELECT id FROM {$table} WHERE topic_id = %d AND BINARY attachment_ids = %s LIMIT 1 FOR UPDATE", $parent_id, $manifest ) )
+			: $wpdb->get_var( $wpdb->prepare( "SELECT id FROM {$table} WHERE BINARY attachment_ids = %s LIMIT 1 FOR UPDATE", $manifest ) );
+		return $wpdb->last_error ? null : (bool) $match;
+	}
 
-		return is_array( $ids ) ? array_values( array_filter( array_map( 'absint', $ids ) ) ) : [];
+	public static function get_attachment_record( int $topic_id, int $reply_id ): ?array {
+		global $wpdb;
+		if ( ! self::schema_is_ready() ) {
+			return null;
+		}
+		$topics  = esc_sql( self::topics_table() );
+		$replies = esc_sql( self::replies_table() );
+		$row = $reply_id
+			? $wpdb->get_row( $wpdb->prepare(
+				"SELECT t.author_id, r.attachment_ids FROM {$topics} AS t
+				INNER JOIN {$replies} AS r ON r.topic_id = t.id
+				WHERE t.id = %d AND r.id = %d AND t.trashed_at IS NULL AND r.trashed_at IS NULL AND r.moderation_status = 'approved'",
+				$topic_id,
+				$reply_id
+			), ARRAY_A )
+			: $wpdb->get_row( $wpdb->prepare( "SELECT author_id, attachment_ids FROM {$topics} WHERE id = %d AND trashed_at IS NULL", $topic_id ), ARRAY_A );
+		return $row ? self::decode_attachments( $row ) : null;
 	}
 }
