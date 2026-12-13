@@ -52,6 +52,13 @@ class YoOhw_Support_Admin_Topics {
 		add_action( 'admin_enqueue_scripts', [ __CLASS__, 'enqueue_styles' ] );
 		add_submenu_page(
 			self::PAGE_SLUG,
+			__( 'Support topics', 'yoohw-support-portal' ),
+			__( 'All topics', 'yoohw-support-portal' ),
+			YoOhw_Support_Capabilities::VIEW_ALL_TOPICS,
+			self::PAGE_SLUG
+		);
+		add_submenu_page(
+			self::PAGE_SLUG,
 			__( 'Support categories', 'yoohw-support-portal' ),
 			__( 'Categories', 'yoohw-support-portal' ),
 			YoOhw_Support_Capabilities::MANAGE_CATEGORIES,
