@@ -14,7 +14,7 @@ Create a private customer support portal with topics, replies, theme shortcodes,
 
 Support Portal brings private customer support into your WordPress site. Customers sign in to open topics, reply to your team, and track their conversations. Authorized support staff can view and manage customer topics from the portal.
 
-Use a dedicated support area or embed individual forms and topic lists in pages built with your theme. Choose isolated support storage for an existing website, or WordPress posts/comments storage for a dedicated help desk with protected attachments, topic emails, and automatic resolution.
+Use a dedicated support area or embed individual forms and topic lists in pages built with your theme. Both storage modes support topic emails. WordPress posts/comments storage also supports protected attachments and automatic resolution.
 
 = Customer conversations =
 
@@ -37,12 +37,13 @@ Use a dedicated support area or embed individual forms and topic lists in pages 
 
 = Attachments, email, and automation =
 
+* Optional email notifications for new topics and replies in either storage mode, with sender settings and a sample preview and test.
+
 The following features require WordPress posts/comments storage:
 
 * Protected image, video, and ZIP attachments stored outside the web document root and delivered through authorization checks.
 * Separate upload switches for new topics and replies, with configurable file counts, sizes, allowed file groups, and previews or download links.
-* Email notifications for new topics and replies, plus support follow-up and topic-closing reminders.
-* Email sender and administrator-recipient settings, notification switches, reminder timing, and sample preview/test tools.
+* Support follow-up and topic-closing reminders with configurable timing.
 * Automatic topic resolution after a configurable period without a customer response to the latest support reply.
 * Shared Working days for auto-resolve and reminders, with timers and actions paused on unselected weekdays according to the WordPress timezone.
 
@@ -103,9 +104,11 @@ Existing files from 1.0.0 need an explicit securing step. Activation does not mo
 
 = How do email notifications work? =
 
-In Settings > Support Portal > Emails, configure the sender name/address, administrator notification recipient, and new-topic notifications and new-reply notifications to topic owners and previous participants. Configure follow-up reminders after a customer reply and closing warnings after a support reply. Reminder durations are measured in hours counted on the Working days selected under General; 0 or an empty value disables that reminder.
+In Settings > Support Portal > Emails, configure the sender, administrator recipient, and notifications for new topics and replies. Isolated storage has separate switches, off by default. Its emails link to the conversation without including the title or message text. Notifications to previous participants in isolated storage require current permission to view the topic.
 
-Topic notifications and reminders require WordPress posts/comments storage. They use WordPress mail delivery; your hosting or SMTP configuration determines actual delivery. Save settings before using the fixed-sample preview and test email. An accepted test confirms only that the mail transport accepted the message, not inbox delivery.
+Isolated notifications run through WordPress cron. A known send failure is retried after 15 minutes, up to three times per recipient. An accepted or uncertain send is not replayed automatically. WordPress posts/comments storage also supports follow-up and closing warnings timed on the Working days selected under General.
+
+Save settings before using the fixed-sample preview and test email. An accepted test confirms only that the mail transport accepted the message, not inbox delivery.
 
 Support notifications use the portal email template. In WordPress posts/comments mode, you can also apply that template to other WordPress emails; this option is enabled by default. Topic notification switches do not disable registration or password-reset emails.
 

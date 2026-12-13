@@ -9,6 +9,7 @@ global $wpdb;
 $prefix = 'ysp23-' . strtolower( wp_generate_password( 8, false, false ) );
 $settings = YoOhw_Support_Settings::get();
 $settings = array_merge( $settings, YoOhw_Support_Email_Settings::defaults() );
+$settings['dedicated_portal_mode'] = 'wordpress';
 $cron = [ 'version' => 2 ];
 $users = $posts = $comments = $attempts = [];
 $original_user = get_current_user_id();
@@ -325,7 +326,7 @@ try {
 	$fail = false;
 	$assert( YoOhw_Support_Capabilities::MANAGE_SETTINGS === apply_filters( 'option_page_capability_yoohw_support_portal', 'manage_options' ), 'Settings save uses existing manage-settings capability.' );
 
-	// Render both tabs and disabled isolated controls; forms must not nest.
+	// Render both modes and independent isolated controls; forms must not nest.
 	YoOhw_Support_Settings::register_settings();
 	$_SERVER['REQUEST_URI'] = '/wp-admin/options-general.php?page=yoohw-support-portal&tab=emails'; $_GET = [ 'tab' => 'emails' ];
 	ob_start(); YoOhw_Support_Settings::render_options_page(); $html = ob_get_clean();
@@ -338,7 +339,7 @@ try {
 	$assert( 1 === $xpath->query( '//a[@aria-current="page" and contains(., "Emails")]' )->length && false === strpos( $html, 'attachment_max_count' ), 'Emails tab shows its controls, not General fields.' );
 	$settings['dedicated_portal_mode'] = 'isolated';
 	ob_start(); YoOhw_Support_Settings::render_options_page(); $isolated_html = ob_get_clean(); $doc->loadHTML( $isolated_html ); $xpath = new DOMXPath( $doc );
-	$assert( 1 === $xpath->query( '//fieldset[@disabled]' )->length && false !== strpos( $isolated_html, 'require WordPress posts/comments storage' ), 'Isolated mode disables topic controls with explanation.' );
+	$assert( 1 === $xpath->query( '//input[@name="yoohw_support_portal_settings[isolated_email_admin]" and @type="checkbox"]' )->length && 0 === $xpath->query( '//input[@id="yoohw-email_followup_hours"]' )->length, 'Isolated mode exposes its own notification controls and omits native reminders.' );
 	$before = $settings;
 	$isolated_clean = YoOhw_Support_Settings::sanitize( [ '_tab' => 'emails', 'email_from_name' => 'Changed sender' ] );
 	$assert( $before['email_notify_close'] === $isolated_clean['email_notify_close'] && $before['email_admin_recipient'] === $isolated_clean['email_admin_recipient'], 'Omitted disabled controls retain saved preferences.' );
