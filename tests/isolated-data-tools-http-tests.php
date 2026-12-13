@@ -191,7 +191,7 @@ try {
 	$assert( 400 === $http( $endpoint, $cookies['manager'], array_diff_key( $confirm, [ 'purge_confirmed' => true ] ) )[0], 'The irreversible POST requires an explicit confirmation.' );
 	$assert( 403 === $http( $endpoint, $cookies['manager'], array_replace( $confirm, [ 'purge_topic' => $other ] ) )[0], 'Tampering with the confirmed parent invalidates the nonce.' );
 	$assert( 403 === $http( $endpoint, $cookies['manager'], array_replace( $confirm, [ 'purge_stamp' => '2099-01-01 00:00:00.000000' ] ) )[0], 'The nonce binds the confirmed Empty Trash cutoff.' );
-	$assert( 403 === $http( add_query_arg( $confirm, $endpoint ), $cookies['manager'] )[0], 'A GET with valid form fields cannot delete data.' );
+	$assert( 403 === $http( $endpoint . '?' . http_build_query( $confirm ), $cookies['manager'] )[0], 'A GET with valid form fields cannot delete data.' );
 	YoOhw_Support_Database::update_reply_trash( $root, $deleted_later, true );
 	$assert( 303 === $http( $endpoint, $cookies['manager'], $confirm )[0], 'Empty reply Trash redirects after deletion.' );
 	$left = array_column( YoOhw_Support_Database::get_replies( $root, true ), null, 'id' );
