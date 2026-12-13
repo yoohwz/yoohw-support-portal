@@ -31,16 +31,22 @@ class YoOhw_Support_Setup_Wizard {
 	}
 
 	public static function register_page(): void {
+		$page_title = __( 'Set up Support Portal', 'yoohw-support-portal' );
 		$hook = add_submenu_page(
-			null,
-			__( 'Set up Support Portal', 'yoohw-support-portal' ),
+			'',
+			$page_title,
 			__( 'Support Portal Setup', 'yoohw-support-portal' ),
 			YoOhw_Support_Capabilities::MANAGE_SETTINGS,
 			self::PAGE_SLUG,
 			[ __CLASS__, 'render_page' ]
 		);
 
-		unset( $hook );
+		if ( $hook ) {
+			// WordPress cannot infer the title of a page without a visible parent menu.
+			add_action( 'load-' . $hook, static function () use ( $page_title ): void {
+				$GLOBALS['title'] = $page_title;
+			} );
+		}
 	}
 
 	public static function enqueue_admin_assets(): void {
