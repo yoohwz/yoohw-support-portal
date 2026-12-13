@@ -269,6 +269,7 @@ try {
 	[ $code, $destination ] = $bulk( $reply_action );
 	$assert( 303 === $code && str_contains( $destination, 'yoohw_bulk_count=1' ) && str_contains( $destination, 'topic_id=' . $topics[0] ), 'A reply is trashed and redirects to its topic.' );
 	$assert( 1 === YoOhw_Support_Database::count_replies( $topics[0] ) && 2 === count( YoOhw_Support_Database::get_replies( $topics[0], true ) ), 'Portal replies exclude Trash while staff can restore them.' );
+	$assert( [ 'total' => 21, 'open' => 20, 'resolved' => 1, 'replies' => 2 ] === YoOhw_Support_Database::customer_topic_stats( $viewers['owner'] ), 'Customer statistics exclude a trashed reply and count each topic once.' );
 	$trashed_reply_detail = $read( [ 'topic_id' => (string) $topics[0] ] );
 	$assert( str_contains( $trashed_reply_detail, 'yoohw-topic-status is-trash">Trash' ) && str_contains( $trashed_reply_detail, 'yoohw-topic-reply-count">(2)' ), 'Manager detail identifies a trashed reply and includes it in the visible count.' );
 
@@ -279,6 +280,7 @@ try {
 	$trashed_topic = YoOhw_Support_Database::get_topic_by_id( $topics[0], true );
 	$assert( ! empty( $trashed_topic['trashed_at'] ) && null === YoOhw_Support_Database::get_topic( $trashed_topic['public_key'] ), 'A trashed topic is hidden on its public route.' );
 	$assert( 0 === YoOhw_Support_Database::count_replies( $topics[0] ) && [] === YoOhw_Support_Database::get_replies( $topics[0] ), 'The trashed parent hides all replies.' );
+	$assert( [ 'total' => 19, 'open' => 19, 'resolved' => 0, 'replies' => 1 ] === YoOhw_Support_Database::customer_topic_stats( $viewers['owner'] ), 'Customer statistics exclude trashed topics and all replies on those topics.' );
 	$assert( is_wp_error( YoOhw_Support_Database::create_reply( [ 'topic_id' => $topics[0], 'author_id' => $viewers['owner'], 'content' => 'Not stored' ] ) ), 'Persistence rejects replies on a trashed topic.' );
 	$assert( 0 === YoOhw_Support_Database::update_topics_status( [ $topics[0] ], 'resolved' ), 'Resolve does not change a trashed topic.' );
 	$assert( 0 === YoOhw_Support_Database::update_reply_trash( $topics[0], $reply['id'], false ), 'Reply restoration requires a live parent.' );
@@ -290,6 +292,19 @@ try {
 	wp_set_current_user( $viewers['staff'] );
 	$reject( [ 'topic_status' => 'trash' ], 403 );
 	$reject( [ 'topic_id' => (string) $topics[0] ], 404 );
+	set_query_var( YoOhw_Support_Router::QUERY_VAR_CUSTOMER, $viewers['owner'] );
+	foreach ( [ 0, $viewers['owner'], $viewers['other'], $viewers['staff'] ] as $id ) {
+		wp_set_current_user( $id );
+		$profile = YoOhw_Support_Controller::render_isolated_customer_profile();
+		$assert( ! str_contains( $profile, 'Customer support stats' ) && ! str_contains( $profile, "$token topic" ), 'The profile capability guards statistics, dates and customer topics.' );
+	}
+	( new WP_User( $viewers['staff'] ) )->add_cap( YoOhw_Support_Capabilities::VIEW_CUSTOMERS );
+	wp_set_current_user( 0 );
+	wp_set_current_user( $viewers['staff'] );
+	$assert( false !== $wpdb->update( YoOhw_Support_Database::topics_table(), [ 'updated_at' => '2099-01-01 00:00:00' ], [ 'id' => $topics[1] ] ), 'Put the topic with a visible reply on the first profile page.' );
+	$profile = YoOhw_Support_Controller::render_isolated_customer_profile();
+	$assert( str_contains( $profile, 'Customer support stats' ) && str_contains( $profile, 'Joined ' ) && str_contains( $profile, '#latest-reply' ) && ! str_contains( $profile, "$token topic 01" ), 'Authorized staff can see the profile date, statistics and latest link without seeing trashed topics.' );
+	set_query_var( YoOhw_Support_Router::QUERY_VAR_CUSTOMER, 0 );
 	wp_set_current_user( $viewers['manager'] );
 	[ $code, $destination ] = $bulk( array_merge( $trash_request, [ 'action' => 'restore', 'topic_status' => 'trash' ] ) );
 	$assert( 303 === $code && str_contains( $destination, 'yoohw_bulk_count=2' ) && str_contains( $destination, 'topic_status=trash' ), 'Restore preserves the active view in the redirect.' );

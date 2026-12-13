@@ -505,7 +505,7 @@ class YoOhw_Support_Controller {
 			[
 				'customer'  => $customer,
 				'topics'    => $result['items'],
-				'total'     => $result['total'],
+				'stats'     => YoOhw_Support_Database::customer_topic_stats( $customer_id ),
 				'max_pages' => $result['max_pages'],
 				'paged'     => $paged,
 			]
