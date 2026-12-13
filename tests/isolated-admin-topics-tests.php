@@ -92,6 +92,7 @@ if ( 'isolated' !== $mode ) {
 	$reject( [], 403 );
 	$reject( [ 'topic_id' => '1' ], 403 );
 	$assert( 403 === $bulk( [ 'bulk_action' => 'top' ] )[0], 'The bulk handler must reject inactive storage modes.' );
+	$assert( 403 === $bulk( [ 'yoohw_reply_action' => 'create' ] )[0], 'Isolated reply writes require the active storage mode.' );
 	WP_CLI::success( "Admin topics are disabled in $mode mode." );
 	return;
 }
@@ -185,6 +186,7 @@ try {
 	$assert( str_contains( $empty_detail, 'yoohw-topic-reply-count">(0)' ) && str_contains( $empty_detail, 'No replies yet.' ) && ! str_contains( $empty_detail, 'yoohw-topic-timeline' ), 'A topic without replies shows a count and empty state without a timeline.' );
 
 	add_shortcode( 'ysp_admin_test', static function (): string { return 'unexpected shortcode execution'; } );
+	$assert( YoOhw_Support_Database::update_topic_status( $topics[0], 'open' ), 'Reopen the fixture before inserting replies.' );
 	foreach (
 		[
 			[ $topics[0], '<strong>First reply</strong> [ysp_admin_test] <img src="https://example.invalid/test.png" alt="Test image">' ],
@@ -194,6 +196,8 @@ try {
 	) {
 		$assert( is_int( YoOhw_Support_Database::create_reply( [ 'topic_id' => $topic_id, 'author_id' => $viewers['owner'], 'content' => $content ] ) ), 'Create a synthetic reply.' );
 	}
+	$assert( YoOhw_Support_Database::update_topic_status( $topics[0], 'resolved' ), 'Resolve the topic after recording its replies.' );
+	$assert( is_wp_error( YoOhw_Support_Database::create_reply( [ 'topic_id' => $topics[0], 'author_id' => $viewers['owner'], 'content' => 'Must stay absent' ] ) ), 'The persistence boundary also rejects replies on resolved topics.' );
 	$detail_query = [ 'topic_id' => (string) $topics[0] ];
 	$detail       = $read( $detail_query );
 	$topic        = YoOhw_Support_Database::get_topic_by_id( $topics[0] );
@@ -250,7 +254,7 @@ try {
 	$assert( 'open' === YoOhw_Support_Database::get_topic_by_id( $topics[1] )['status'] && 'resolved' === YoOhw_Support_Database::get_topic_by_id( $topics[2] )['status'], 'Reopen only the selected topics.' );
 
 	// An incomplete migration must not make v2 data available to v3 readers and writers.
-	$old_schema = static function (): string { return '2'; };
+	$old_schema = static function (): string { return '3'; };
 	$schema_filter = 'pre_option_' . YoOhw_Support_Database::VERSION_OPTION;
 	add_filter( $schema_filter, $old_schema );
 	$assert( null === YoOhw_Support_Database::get_topic_by_id( $topics[0], true ) && [] === YoOhw_Support_Database::get_replies( $topics[0], true ), 'Incomplete schema reads fail closed, even for Trash staff.' );
@@ -314,6 +318,74 @@ try {
 	$assert( 303 === $bulk( $reply_action )[0] && 2 === YoOhw_Support_Database::count_replies( $topics[0] ), 'Restoring a reply makes it visible again.' );
 	$row_request = [ 'yoohw_row_action' => 'trash:' . $topics[4], '_wpnonce' => $request['_wpnonce'] ];
 	$assert( 303 === $bulk( $row_request )[0] && null === YoOhw_Support_Database::get_topic_by_id( $topics[4] ), 'The individual topic row action is functional.' );
+	$moderated_topic = $topics[0];
+	$moderated = YoOhw_Support_Database::get_replies( $moderated_topic );
+	$other_reply = YoOhw_Support_Database::get_replies( $topics[1] )[0];
+	$moderation = [
+		'yoohw_reply_action' => 'unapprove:' . $moderated[1]['id'],
+		'return_topic'       => (string) $moderated_topic,
+		'yoohw_reply_nonce' => wp_create_nonce( 'yoohw_moderate_' . $moderated_topic ),
+	];
+	$assert( 403 === $bulk( array_merge( $moderation, [ 'yoohw_reply_nonce' => wp_create_nonce( 'bulk-yoohw-support-topics' ) ] ) )[0], 'Topic list nonces cannot moderate replies.' );
+	$assert( 403 === $bulk( array_merge( $moderation, [ 'return_topic' => (string) $topics[1] ] ) )[0], 'A moderator nonce cannot be replayed against another topic.' );
+	$assert( 303 === $bulk( $moderation )[0] && 1 === YoOhw_Support_Database::count_replies( $moderated_topic ), 'Unapproval hides the selected reply.' );
+	$assert( str_contains( $bulk( $moderation )[1], 'yoohw_bulk_count=0' ), 'Replaying an unchanged moderation action has no side effect.' );
+	$manager_detail = $read( $detail_query );
+	$assert( str_contains( $manager_detail, 'Second reply' ) && str_contains( $manager_detail, 'is-pending">Pending' ), 'Managers see the pending reply and its state.' );
+	wp_set_current_user( $viewers['staff'] );
+	$assert( ! str_contains( $read( $detail_query ), 'Second reply' ) && ! str_contains( $read( $detail_query ), 'Apply to replies' ), 'Read-only staff cannot see pending replies or moderation controls.' );
+	$assert( 403 === $bulk( array_merge( $moderation, [ 'yoohw_reply_nonce' => wp_create_nonce( 'yoohw_moderate_' . $moderated_topic ) ] ) )[0], 'A valid nonce cannot elevate read-only staff.' );
+	$reject( array_merge( $detail_query, [ 'reply_editor' => (string) $moderated[1]['id'] ] ), 403 );
+	wp_set_current_user( $viewers['owner'] );
+	set_query_var( YoOhw_Support_Router::QUERY_VAR_TOPIC, $topic['public_key'] );
+	$portal = YoOhw_Support_Controller::render_topic_single();
+	$assert( ! str_contains( $portal, 'Second reply' ) && str_contains( $portal, 'id="reply-' . $moderated[0]['id'] . '"' ) && str_contains( $portal, 'id="latest-reply"' ), 'The portal hides the pending reply and retains a latest approved reply target.' );
+	set_query_var( YoOhw_Support_Router::QUERY_VAR_TOPIC, '' );
+	wp_set_current_user( $viewers['manager'] );
+	$bulk_replies = array_merge(
+		$moderation,
+		[
+			'yoohw_reply_action' => 'bulk',
+			'yoohw_reply_bulk'   => 'spam',
+			'reply_ids'         => array_map( 'strval', [ $moderated[0]['id'], $moderated[1]['id'], $other_reply['id'] ] ),
+		]
+	);
+	$assert( 400 === $bulk( array_merge( $bulk_replies, [ 'reply_ids' => array_fill( 0, 101, '1' ) ] ) )[0], 'Reply bulk selections are bounded.' );
+	$assert( 400 === $bulk( array_merge( $bulk_replies, [ 'reply_ids' => [ (string) $moderated[0]['id'], [ 'invalid' ] ] ] ) )[0], 'Malformed selections fail before any moderation write.' );
+	$assert( str_contains( $bulk( $bulk_replies )[1], 'yoohw_bulk_count=2' ) && 0 === YoOhw_Support_Database::count_replies( $moderated_topic ), 'Bulk Spam hides eligible replies only within the selected topic.' );
+	$assert( 1 === YoOhw_Support_Database::count_replies( $topics[1] ) && 1 === YoOhw_Support_Database::customer_topic_stats( $viewers['owner'] )['replies'], 'Card and profile counts exclude spam without changing another topic.' );
+	$assert( str_contains( $bulk( array_merge( $bulk_replies, [ 'yoohw_reply_bulk' => 'unspam' ] ) )[1], 'yoohw_bulk_count=2' ) && 0 === YoOhw_Support_Database::count_replies( $moderated_topic ), 'Not spam moves the replies to Pending instead of publishing them.' );
+	$assert( str_contains( $bulk( array_merge( $bulk_replies, [ 'yoohw_reply_bulk' => 'trash' ] ) )[1], 'yoohw_bulk_count=2' ), 'Bulk Trash keeps moderation state separate.' );
+	$assert( str_contains( $bulk( array_merge( $bulk_replies, [ 'yoohw_reply_bulk' => 'approve' ] ) )[1], 'yoohw_bulk_count=0' ), 'Approve does not publish trashed replies.' );
+	$assert( str_contains( $bulk( array_merge( $bulk_replies, [ 'yoohw_reply_bulk' => 'restore' ] ) )[1], 'yoohw_bulk_count=2' ) && 0 === YoOhw_Support_Database::count_replies( $moderated_topic ), 'Restore returns the replies to their Pending state.' );
+	$assert( str_contains( $bulk( array_merge( $bulk_replies, [ 'yoohw_reply_bulk' => 'approve' ] ) )[1], 'yoohw_bulk_count=2' ) && 2 === YoOhw_Support_Database::count_replies( $moderated_topic ), 'Approval makes the two restored replies visible.' );
+
+	$create_reply = [
+		'yoohw_reply_action'  => 'create',
+		'return_topic'       => (string) $moderated_topic,
+		'yoohw_reply_nonce'  => wp_create_nonce( "yoohw_reply_{$moderated_topic}_0" ),
+		'yoohw_reply_content'=> '<strong>Support reply from wp-admin</strong>',
+	];
+	$assert( 400 === $bulk( array_merge( $create_reply, [ 'yoohw_reply_content' => '<p>&nbsp;</p>' ] ) )[0], 'The shared composer rejects empty admin replies.' );
+	$assert( 303 === $bulk( $create_reply )[0], 'A manager can add a reply in wp-admin.' );
+	$live_replies = YoOhw_Support_Database::get_replies( $moderated_topic );
+	$created_reply = end( $live_replies );
+	$assert( 'approved' === $created_reply['moderation_status'] && $viewers['manager'] === $created_reply['author_id'], 'The newly visible reply is attributed to the current manager.' );
+	$edit_reply = array_merge(
+		$create_reply,
+		[
+			'yoohw_reply_action'  => 'edit:' . $created_reply['id'],
+			'yoohw_reply_nonce'   => wp_create_nonce( "yoohw_reply_{$moderated_topic}_{$created_reply['id']}" ),
+			'yoohw_reply_content' => 'Updated from wp-admin.',
+			'yoohw_reply_version' => hash( 'sha256', $created_reply['content'] ),
+		]
+	);
+	$assert( 403 === $bulk( array_merge( $edit_reply, [ 'yoohw_reply_nonce' => $create_reply['yoohw_reply_nonce'] ] ) )[0], 'A create nonce does not authorize an edit.' );
+	$assert( 303 === $bulk( $edit_reply )[0] && 409 === $bulk( $edit_reply )[0], 'An edit saves once and a stale edit cannot overwrite it.' );
+	$assert( YoOhw_Support_Database::update_topic_status( $moderated_topic, 'resolved' ), 'Close the fixture for admin reply validation.' );
+	$assert( 409 === $bulk( $create_reply )[0], 'Managers cannot reply on resolved topics.' );
+	$reject( array_merge( $detail_query, [ 'reply_editor' => 'new' ] ), 409 );
+
 	$reject( [ 'topic_id' => [ '1' ] ], 404 );
 	$reject( [ 'topic_id' => (string) PHP_INT_MAX ], 404 );
 	foreach ( [ 0, $viewers['owner'], $viewers['other'] ] as $id ) {

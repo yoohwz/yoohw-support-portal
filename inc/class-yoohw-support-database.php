@@ -13,7 +13,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 // phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- This repository class owns dedicated, prefix-derived tables; live support data is not safely cacheable.
 class YoOhw_Support_Database {
 
-	const VERSION        = '3';
+	const VERSION        = '4';
 	const VERSION_OPTION = 'yoohw_support_database_version';
 
 	public static function topics_table(): string {
@@ -90,6 +90,7 @@ class YoOhw_Support_Database {
 				topic_id bigint(20) unsigned NOT NULL,
 				author_id bigint(20) unsigned NOT NULL,
 				content longtext NOT NULL,
+				moderation_status varchar(20) NOT NULL DEFAULT 'approved',
 				attachment_ids longtext NULL,
 				trashed_at datetime DEFAULT NULL,
 				created_at datetime NOT NULL,
@@ -103,7 +104,8 @@ class YoOhw_Support_Database {
 
 		if ( self::tables_exist()
 			&& 'trashed_at' === $wpdb->get_var( 'SHOW COLUMNS FROM ' . esc_sql( $topics_table ) . " WHERE Field = 'trashed_at'" )
-			&& 'trashed_at' === $wpdb->get_var( 'SHOW COLUMNS FROM ' . esc_sql( $replies_table ) . " WHERE Field = 'trashed_at'" ) ) {
+			&& 'trashed_at' === $wpdb->get_var( 'SHOW COLUMNS FROM ' . esc_sql( $replies_table ) . " WHERE Field = 'trashed_at'" )
+			&& 'moderation_status' === $wpdb->get_var( 'SHOW COLUMNS FROM ' . esc_sql( $replies_table ) . " WHERE Field = 'moderation_status'" ) ) {
 			if ( version_compare( (string) get_option( self::VERSION_OPTION, '0' ), '2', '<' ) ) {
 				self::backfill_public_keys();
 			}
@@ -225,9 +227,14 @@ class YoOhw_Support_Database {
 
 	/** @return int|false Number of changed replies, or false on failure. */
 	public static function update_reply_trash( int $topic_id, int $reply_id, bool $trash ) {
+		return self::update_replies_trash( $topic_id, [ $reply_id ], $trash );
+	}
+
+	/** @return int|false Number of changed replies, or false on failure. */
+	public static function update_replies_trash( int $topic_id, array $reply_ids, bool $trash ) {
 		global $wpdb;
 
-		if ( ! self::schema_is_ready() ) {
+		if ( ! $reply_ids || ! self::schema_is_ready() ) {
 			return false;
 		}
 
@@ -235,9 +242,10 @@ class YoOhw_Support_Database {
 		$replies   = esc_sql( self::replies_table() );
 		$condition = $trash ? 'IS NULL' : 'IS NOT NULL';
 		$value     = $trash ? '%s' : 'NULL';
-		$values    = $trash ? [ current_time( 'mysql', true ), $topic_id, $reply_id ] : [ $topic_id, $reply_id ];
+		$id_args   = implode( ', ', array_fill( 0, count( $reply_ids ), '%d' ) );
+		$values    = array_merge( $trash ? [ current_time( 'mysql', true ), $topic_id ] : [ $topic_id ], $reply_ids );
 		$sql       = "UPDATE {$replies} AS r INNER JOIN {$topics} AS t ON r.topic_id = t.id
-			SET r.trashed_at = {$value} WHERE t.trashed_at IS NULL AND r.topic_id = %d AND r.id = %d AND r.trashed_at {$condition}";
+			SET r.trashed_at = {$value} WHERE t.trashed_at IS NULL AND r.topic_id = %d AND r.id IN ({$id_args}) AND r.trashed_at {$condition}";
 
 		// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- The table names are escaped, conditions are fixed, and all values are prepared.
 		return $wpdb->query( $wpdb->prepare( $sql, $values ) );
@@ -256,7 +264,7 @@ class YoOhw_Support_Database {
 		$insert  = $wpdb->query(
 			$wpdb->prepare(
 				"INSERT INTO {$replies} (topic_id, author_id, content, attachment_ids, created_at, updated_at)
-				SELECT id, %d, %s, %s, %s, %s FROM {$topics} WHERE id = %d AND trashed_at IS NULL",
+				SELECT id, %d, %s, %s, %s, %s FROM {$topics} WHERE id = %d AND status = 'open' AND trashed_at IS NULL",
 				absint( $data['author_id'] ?? 0 ),
 				wp_kses_post( (string) ( $data['content'] ?? '' ) ),
 				wp_json_encode( [] ),
@@ -271,6 +279,80 @@ class YoOhw_Support_Database {
 		}
 
 		return (int) $wpdb->insert_id;
+	}
+
+	/** @return int|false Changed rows, or false if the moderation request failed. */
+	public static function moderate_replies( int $topic_id, array $reply_ids, string $action ) {
+		global $wpdb;
+
+		$transitions = [
+			'approve'   => [ 'approved', 'pending', 'spam' ],
+			'unapprove' => [ 'pending', 'approved', 'approved' ],
+			'spam'      => [ 'spam', 'approved', 'pending' ],
+			'unspam'    => [ 'pending', 'spam', 'spam' ],
+		];
+		if ( ! isset( $transitions[ $action ] ) || ! $reply_ids || ! self::schema_is_ready() ) {
+			return false;
+		}
+
+		$topics       = esc_sql( self::topics_table() );
+		$replies      = esc_sql( self::replies_table() );
+		$placeholders = implode( ', ', array_fill( 0, count( $reply_ids ), '%d' ) );
+		[ $next, $previous, $alternate ] = $transitions[ $action ];
+		$values = array_merge( [ $next, current_time( 'mysql', true ), $topic_id, $previous, $alternate ], $reply_ids );
+		$sql    = "UPDATE {$replies} AS r INNER JOIN {$topics} AS t ON t.id = r.topic_id
+			SET r.moderation_status = %s, r.updated_at = %s
+			WHERE r.topic_id = %d AND r.moderation_status IN (%s, %s)
+			AND r.trashed_at IS NULL AND t.trashed_at IS NULL AND r.id IN ({$placeholders})";
+
+		// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Fixed clauses and generated placeholders, with prepared values.
+		return $wpdb->query( $wpdb->prepare( $sql, $values ) );
+	}
+
+	public static function get_reply_for_edit( int $topic_id, int $reply_id ): ?array {
+		global $wpdb;
+
+		if ( ! self::schema_is_ready() ) {
+			return null;
+		}
+
+		$topics  = esc_sql( self::topics_table() );
+		$replies = esc_sql( self::replies_table() );
+		$row     = $wpdb->get_row(
+			$wpdb->prepare(
+				"SELECT r.* FROM {$replies} AS r INNER JOIN {$topics} AS t ON t.id = r.topic_id
+				WHERE r.topic_id = %d AND r.id = %d AND r.trashed_at IS NULL AND t.trashed_at IS NULL",
+				$topic_id,
+				$reply_id
+			),
+			ARRAY_A
+		);
+
+		return is_array( $row ) ? self::prepare_reply( $row ) : null;
+	}
+
+	/** @return int|false Changed rows, or false if the edit failed. */
+	public static function edit_reply( array $previous, string $content ) {
+		global $wpdb;
+
+		if ( ! self::schema_is_ready() ) {
+			return false;
+		}
+
+		$topics  = esc_sql( self::topics_table() );
+		$replies = esc_sql( self::replies_table() );
+		return $wpdb->query(
+			$wpdb->prepare(
+				"UPDATE {$replies} AS r INNER JOIN {$topics} AS t ON t.id = r.topic_id
+				SET r.content = %s, r.updated_at = %s WHERE r.topic_id = %d AND r.id = %d
+				AND r.trashed_at IS NULL AND t.trashed_at IS NULL AND BINARY r.content = %s",
+				wp_kses_post( $content ),
+				current_time( 'mysql', true ),
+				$previous['topic_id'],
+				$previous['id'],
+				$previous['content']
+			)
+		);
 	}
 
 	public static function get_topic( $key ): ?array {
@@ -315,7 +397,7 @@ class YoOhw_Support_Database {
 
 		$topics    = esc_sql( self::topics_table() );
 		$replies   = esc_sql( self::replies_table() );
-		$condition = $include_trashed ? '' : 'AND r.trashed_at IS NULL AND t.trashed_at IS NULL';
+		$condition = $include_trashed ? '' : "AND r.trashed_at IS NULL AND t.trashed_at IS NULL AND r.moderation_status = 'approved'";
 		$rows      = $wpdb->get_results(
 			$wpdb->prepare( "SELECT r.* FROM {$replies} AS r INNER JOIN {$topics} AS t ON t.id = r.topic_id WHERE r.topic_id = %d {$condition} ORDER BY r.created_at ASC, r.id ASC", absint( $topic_id ) ),
 			ARRAY_A
@@ -474,7 +556,7 @@ class YoOhw_Support_Database {
 		$replies = esc_sql( self::replies_table() );
 
 		return (int) $wpdb->get_var(
-			$wpdb->prepare( "SELECT COUNT(*) FROM {$replies} AS r INNER JOIN {$topics} AS t ON t.id = r.topic_id WHERE r.topic_id = %d AND r.trashed_at IS NULL AND t.trashed_at IS NULL", absint( $topic_id ) )
+			$wpdb->prepare( "SELECT COUNT(*) FROM {$replies} AS r INNER JOIN {$topics} AS t ON t.id = r.topic_id WHERE r.topic_id = %d AND r.trashed_at IS NULL AND t.trashed_at IS NULL AND r.moderation_status = 'approved'", absint( $topic_id ) )
 		);
 	}
 
@@ -492,7 +574,7 @@ class YoOhw_Support_Database {
 			$wpdb->prepare(
 				"SELECT t.status, COUNT(DISTINCT t.id) AS topics, COUNT(r.id) AS replies
 				FROM {$topics} AS t
-				LEFT JOIN {$replies} AS r ON r.topic_id = t.id AND r.trashed_at IS NULL
+				LEFT JOIN {$replies} AS r ON r.topic_id = t.id AND r.trashed_at IS NULL AND r.moderation_status = 'approved'
 				WHERE t.author_id = %d AND t.trashed_at IS NULL
 				GROUP BY t.status",
 				$customer_id

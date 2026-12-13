@@ -94,16 +94,22 @@
 	color: #155785;
 }
 
-:is(.yoohw-support-topics, .yoohw-topic-detail) .yoohw-topic-status.is-resolved {
+:is(.yoohw-support-topics, .yoohw-topic-detail) .yoohw-topic-status:is(.is-resolved, .is-approved) {
 	border-color: #b4d7bf;
 	background: #eaf6ee;
 	color: #256239;
 }
 
-:is(.yoohw-support-topics, .yoohw-topic-detail) .yoohw-topic-status.is-trash {
+:is(.yoohw-support-topics, .yoohw-topic-detail) .yoohw-topic-status:is(.is-trash, .is-spam) {
 	border-color: #ebc3c3;
 	background: #fbeeee;
 	color: #8a3030;
+}
+
+.yoohw-topic-detail .yoohw-topic-status.is-pending {
+	border-color: #e6c780;
+	background: #fcf6e5;
+	color: #674b16;
 }
 
 .yoohw-topic-detail {
@@ -158,7 +164,9 @@
 .yoohw-topic-message > :first-child { margin-top: 0; }
 .yoohw-topic-message > :last-child { margin-bottom: 0; }
 .yoohw-topic-message pre { white-space: pre-wrap; }
-.yoohw-topic-reply-header ~ .button-link { margin-top: 8px; }
+.yoohw-reply-actions,
+.yoohw-reply-bulk { margin-top: 10px; }
+.yoohw-topic-reply-header input[type="checkbox"] { margin: 0; }
 
 .yoohw-topic-timeline {
 	list-style: none;
@@ -167,7 +175,7 @@
 	border-inline-start: 2px solid #c3c4c7;
 }
 
-.yoohw-topic-timeline > li { position: relative; margin: 0; }
+.yoohw-topic-timeline > li { position: relative; margin: 0; scroll-margin-top: 52px; }
 .yoohw-topic-timeline > li + li { margin-top: 10px; }
 .yoohw-topic-timeline > li::before {
 	content: "";
