@@ -53,6 +53,8 @@ Support emails can disclose topic titles, message previews, participant names an
 - Avoid duplicate/replayed notification sends where current idempotency markers exist.
 - Template/presentation-only email changes may be STANDARD only when recipients, triggers and disclosed data are unchanged.
 
+Isolated notification events are stored with the originating topic or reply at creation. The worker freezes recipient fingerprints before sending and checks current visibility, capability, mode and configuration before each delivery. An in-flight recipient is suppressed if the process stops before it can record a known outcome. Only an explicit transport failure can be retried.
+
 ## Authentication and password flows
 
 Login, registration, lost-password and reset-password routing are CONTROLLED whenever behavior or authorization changes. Presentation-only changes may remain STANDARD only when transport, tokens, identity resolution and redirect authority are unchanged.

@@ -13,7 +13,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 // phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- This repository class owns dedicated, prefix-derived tables; live support data is not safely cacheable.
 class YoOhw_Support_Database {
 
-	const VERSION        = '4';
+	const VERSION        = '5';
 	const VERSION_OPTION = 'yoohw_support_database_version';
 
 	public static function topics_table(): string {
@@ -75,12 +75,15 @@ class YoOhw_Support_Database {
 				attachment_ids longtext NULL,
 				created_at datetime NOT NULL,
 				updated_at datetime NOT NULL,
+				mail_due bigint(20) unsigned DEFAULT NULL,
+				mail_state longtext NULL,
 				PRIMARY KEY  (id),
 				KEY public_key (public_key),
 				KEY author_id (author_id),
 				KEY category_id (category_id),
 				KEY status (status),
-				KEY slug (slug)
+				KEY slug (slug),
+				KEY mail_due (mail_due)
 			) {$charset_collate};"
 		);
 
@@ -95,22 +98,35 @@ class YoOhw_Support_Database {
 				trashed_at datetime DEFAULT NULL,
 				created_at datetime NOT NULL,
 				updated_at datetime NOT NULL,
+				mail_due bigint(20) unsigned DEFAULT NULL,
+				mail_state longtext NULL,
 				PRIMARY KEY  (id),
 				KEY topic_id (topic_id),
 				KEY author_id (author_id),
-				KEY created_at (created_at)
+				KEY created_at (created_at),
+				KEY mail_due (mail_due)
 			) {$charset_collate};"
 		);
 
 		if ( self::tables_exist()
 			&& 'trashed_at' === $wpdb->get_var( 'SHOW COLUMNS FROM ' . esc_sql( $topics_table ) . " WHERE Field = 'trashed_at'" )
 			&& 'trashed_at' === $wpdb->get_var( 'SHOW COLUMNS FROM ' . esc_sql( $replies_table ) . " WHERE Field = 'trashed_at'" )
-			&& 'moderation_status' === $wpdb->get_var( 'SHOW COLUMNS FROM ' . esc_sql( $replies_table ) . " WHERE Field = 'moderation_status'" ) ) {
+			&& 'moderation_status' === $wpdb->get_var( 'SHOW COLUMNS FROM ' . esc_sql( $replies_table ) . " WHERE Field = 'moderation_status'" )
+			&& self::has_mail_columns( $topics_table )
+			&& self::has_mail_columns( $replies_table ) ) {
 			if ( version_compare( (string) get_option( self::VERSION_OPTION, '0' ), '2', '<' ) ) {
 				self::backfill_public_keys();
 			}
 			update_option( self::VERSION_OPTION, self::VERSION, false );
 		}
+	}
+
+	private static function has_mail_columns( string $table ): bool {
+		global $wpdb;
+
+		$table = esc_sql( $table );
+		return 2 === count( (array) $wpdb->get_col( "SHOW COLUMNS FROM {$table} WHERE Field IN ('mail_due', 'mail_state')" ) )
+			&& (bool) $wpdb->get_row( "SHOW INDEX FROM {$table} WHERE Key_name = 'mail_due'", ARRAY_A );
 	}
 
 	public static function create_topic( array $data ) {
@@ -124,6 +140,7 @@ class YoOhw_Support_Database {
 		$title  = sanitize_text_field( (string) ( $data['title'] ?? '' ) );
 		$slug   = sanitize_title( $title );
 		$public_key = self::generate_public_key();
+		[ $due, $mail ] = YoOhw_Support_Email_Settings::new_isolated_event( false );
 		$insert = $wpdb->insert(
 			self::topics_table(),
 			[
@@ -137,8 +154,10 @@ class YoOhw_Support_Database {
 				'attachment_ids' => wp_json_encode( [] ),
 				'created_at'     => $now,
 				'updated_at'     => $now,
+				'mail_due'       => $due,
+				'mail_state'     => $mail,
 			],
-			[ '%s', '%d', '%d', '%s', '%s', '%s', '%s', '%s', '%s', '%s' ]
+			[ '%s', '%d', '%d', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%d', '%s' ]
 		);
 
 		if ( false === $insert ) {
@@ -283,15 +302,18 @@ class YoOhw_Support_Database {
 		$now     = current_time( 'mysql', true );
 		$topics  = esc_sql( self::topics_table() );
 		$replies = esc_sql( self::replies_table() );
+		[ $due, $mail ] = YoOhw_Support_Email_Settings::new_isolated_event( true );
 		$insert  = $wpdb->query(
 			$wpdb->prepare(
-				"INSERT INTO {$replies} (topic_id, author_id, content, attachment_ids, created_at, updated_at)
-				SELECT id, %d, %s, %s, %s, %s FROM {$topics} WHERE id = %d AND status = 'open' AND trashed_at IS NULL",
+				"INSERT INTO {$replies} (topic_id, author_id, content, attachment_ids, created_at, updated_at, mail_due, mail_state)
+				SELECT id, %d, %s, %s, %s, %s, NULLIF(%d, 0), NULLIF(%s, '') FROM {$topics} WHERE id = %d AND status = 'open' AND trashed_at IS NULL",
 				absint( $data['author_id'] ?? 0 ),
 				wp_kses_post( (string) ( $data['content'] ?? '' ) ),
 				wp_json_encode( [] ),
 				$now,
 				$now,
+				(int) $due,
+				(string) $mail,
 				absint( $data['topic_id'] ?? 0 )
 			)
 		);
@@ -301,6 +323,54 @@ class YoOhw_Support_Database {
 		}
 
 		return (int) $wpdb->insert_id;
+	}
+
+	public static function due_mail_events( bool $reply, int $limit ): array {
+		global $wpdb;
+		if ( ! self::schema_is_ready() ) {
+			return [];
+		}
+		$table = esc_sql( $reply ? self::replies_table() : self::topics_table() );
+		$parent = $reply ? 'topic_id' : 'id AS topic_id';
+		return (array) $wpdb->get_results(
+			$wpdb->prepare( "SELECT id, {$parent}, mail_due, mail_state FROM {$table} WHERE mail_due <= %d ORDER BY mail_due, id LIMIT %d", time(), $limit ),
+			ARRAY_A
+		);
+	}
+
+	public static function replace_mail_event( bool $reply, array $row, ?array $state, ?int $due ): bool {
+		global $wpdb;
+		$table = esc_sql( $reply ? self::replies_table() : self::topics_table() );
+		$encoded = null === $state ? '' : wp_json_encode( $state );
+		if ( false === $encoded ) {
+			return false;
+		}
+		return 1 === $wpdb->query(
+			$wpdb->prepare(
+				"UPDATE {$table} SET mail_state = NULLIF(%s, ''), mail_due = NULLIF(%d, 0)
+				WHERE id = %d AND mail_due = %d AND BINARY mail_state = %s",
+				$encoded,
+				(int) $due,
+				$row['id'],
+				$row['mail_due'],
+				$row['mail_state']
+			)
+		);
+	}
+
+	public static function earlier_mail_participants( int $topic_id, int $reply_id ): array {
+		global $wpdb;
+		$table = esc_sql( self::replies_table() );
+		return (array) $wpdb->get_results(
+			$wpdb->prepare(
+				"SELECT author_id, MAX(id) AS proof FROM {$table}
+				WHERE topic_id = %d AND id < %d AND trashed_at IS NULL AND moderation_status = 'approved'
+				GROUP BY author_id ORDER BY proof DESC LIMIT 100",
+				$topic_id,
+				$reply_id
+			),
+			ARRAY_A
+		);
 	}
 
 	/** @return int|false Changed rows, or false if the moderation request failed. */
@@ -617,6 +687,7 @@ class YoOhw_Support_Database {
 	}
 
 	private static function prepare_topic( array $row ): array {
+		unset( $row['mail_due'], $row['mail_state'] );
 		$row['id']             = absint( $row['id'] ?? 0 );
 		$row['author_id']      = absint( $row['author_id'] ?? 0 );
 		$row['category_id']    = absint( $row['category_id'] ?? 0 );
@@ -658,6 +729,7 @@ class YoOhw_Support_Database {
 	}
 
 	private static function prepare_reply( array $row ): array {
+		unset( $row['mail_due'], $row['mail_state'] );
 		$row['id']             = absint( $row['id'] ?? 0 );
 		$row['topic_id']       = absint( $row['topic_id'] ?? 0 );
 		$row['author_id']      = absint( $row['author_id'] ?? 0 );

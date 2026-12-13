@@ -32,6 +32,11 @@ class YoOhw_Support_Email_Settings {
 			'email_global_template' => '1',
 			'email_show_site_icon'  => '1',
 			'email_resume_after'    => [],
+			'isolated_email_admin_recipient' => '',
+			'isolated_email_admin'  => '0',
+			'isolated_email_owner'  => '0',
+			'isolated_email_participants' => '0',
+			'isolated_email_generation'   => [],
 		];
 	}
 
@@ -73,6 +78,47 @@ class YoOhw_Support_Email_Settings {
 		return YoOhw_Support_Settings::get()['email_admin_recipient'] ?: sanitize_email( get_option( 'admin_email' ) );
 	}
 
+	public static function isolated_channels(): array {
+		return [ 'admin', 'owner', 'participants' ];
+	}
+
+	public static function isolated_settings( bool $fresh = false ): array {
+		if ( $fresh ) {
+			self::refresh_option_cache( YoOhw_Support_Settings::OPTION_NAME );
+			self::refresh_option_cache( 'admin_email' );
+		}
+		return YoOhw_Support_Settings::get();
+	}
+
+	public static function isolated_address( array $settings ): string {
+		return strtolower( sanitize_email( $settings['isolated_email_admin_recipient'] ?: get_option( 'admin_email' ) ) );
+	}
+
+	public static function address_fingerprint( string $email ): string {
+		return hash_hmac( 'sha256', $email, wp_salt( 'auth' ) );
+	}
+
+	public static function new_isolated_event( bool $reply ): array {
+		$settings = self::isolated_settings();
+		$policy   = [];
+		if ( YoOhw_Support_Settings::STORAGE_ISOLATED === $settings['dedicated_portal_mode'] ) {
+			foreach ( $reply ? [ 'owner', 'participants' ] : [ 'admin' ] as $channel ) {
+				$generation = $settings['isolated_email_generation'][ $channel ] ?? '';
+				if ( ! empty( $settings[ 'isolated_email_' . $channel ] ) && $generation ) {
+					$policy[ $channel ] = $generation;
+				}
+			}
+		}
+		if ( ! $policy ) {
+			return [ null, null ];
+		}
+		$event = [ 'policy' => $policy ];
+		if ( isset( $policy['admin'] ) ) {
+			$event['admin_address'] = self::address_fingerprint( self::isolated_address( $settings ) );
+		}
+		return [ time(), wp_json_encode( $event ) ];
+	}
+
 	public static function sanitize( array $value, array $current ): array {
 		$clean = array_intersect_key( $current, self::defaults() );
 		foreach ( [ 'email_from_name', 'email_from_address', 'email_admin_recipient' ] as $key ) {
@@ -89,6 +135,22 @@ class YoOhw_Support_Email_Settings {
 		foreach ( [ 'email_notify_admin', 'email_notify_author', 'email_notify_reply', 'email_notify_followup', 'email_notify_close', 'email_global_template', 'email_show_site_icon' ] as $key ) {
 			if ( array_key_exists( $key, $value ) ) {
 				$clean[$key] = in_array( $value[$key], [ '1', 1, true ], true ) ? '1' : '0';
+			}
+		}
+		if ( YoOhw_Support_Settings::STORAGE_ISOLATED === ( $current['dedicated_portal_mode'] ?? '' ) ) {
+			foreach ( self::isolated_channels() as $channel ) {
+				$key = 'isolated_email_' . $channel;
+				if ( array_key_exists( $key, $value ) ) {
+					$clean[ $key ] = in_array( $value[ $key ], [ '1', 1, true ], true ) ? '1' : '0';
+				}
+			}
+			if ( array_key_exists( 'isolated_email_admin_recipient', $value ) ) {
+				$raw = is_string( $value['isolated_email_admin_recipient'] ) ? trim( wp_unslash( $value['isolated_email_admin_recipient'] ) ) : null;
+				if ( null === $raw || ( '' !== $raw && ! is_email( $raw ) ) ) {
+					add_settings_error( 'yoohw_support_portal', 'isolated_email_admin_recipient', __( 'Enter one valid email address for isolated topic notifications.', 'yoohw-support-portal' ) );
+				} else {
+					$clean['isolated_email_admin_recipient'] = sanitize_email( $raw );
+				}
 			}
 		}
 		foreach ( [ 'followup', 'close' ] as $type ) {
@@ -117,6 +179,21 @@ class YoOhw_Support_Email_Settings {
 		$old   = array_merge( self::defaults(), is_array( $old ) ? $old : [] );
 		// Internal resume points are never accepted from a submitted form.
 		$value['email_resume_after'] = $old['email_resume_after'];
+		$previous_mode = $old['dedicated_portal_mode'] ?? '';
+		$new_mode      = $value['dedicated_portal_mode'] ?? '';
+		$generations  = [];
+		foreach ( self::isolated_channels() as $channel ) {
+			$key = 'isolated_email_' . $channel;
+			if ( YoOhw_Support_Settings::STORAGE_ISOLATED !== $new_mode || empty( $value[ $key ] ) ) {
+				continue;
+			}
+			$current = $old['isolated_email_generation'][ $channel ] ?? '';
+			$address_changed = 'admin' === $channel && $old['isolated_email_admin_recipient'] !== ( $value['isolated_email_admin_recipient'] ?? '' );
+			$generations[ $channel ] = $current && ! empty( $old[ $key ] ) && $previous_mode === $new_mode && ! $address_changed
+				? $current
+				: wp_generate_uuid4();
+		}
+		$value['isolated_email_generation'] = $generations;
 		foreach ( [ 'followup', 'close' ] as $type ) {
 			$key = 'email_' . $type . '_hours';
 			if ( 0 === self::reminder_hours( $type, $old ) && self::reminder_hours( $type, array_merge( self::defaults(), $value ) ) > 0 ) {
@@ -143,6 +220,10 @@ class YoOhw_Support_Email_Settings {
 		$value = array_merge( self::defaults(), is_array( $value ) ? $value : [] );
 		// init may have cached cron before a different worker queued its retry.
 		self::refresh_option_cache( 'cron' );
+		if ( YoOhw_Support_Settings::STORAGE_ISOLATED === ( $old['dedicated_portal_mode'] ?? '' )
+			&& YoOhw_Support_Settings::STORAGE_ISOLATED !== ( $value['dedicated_portal_mode'] ?? '' ) ) {
+			wp_unschedule_hook( 'yoohw_isolated_mail' );
+		}
 		foreach ( _get_cron_array() as $events ) {
 			foreach ( $events[self::RETRY_HOOK] ?? [] as $event ) {
 				$type = $event['args'][0] ?? '';
@@ -214,10 +295,17 @@ class YoOhw_Support_Email_Settings {
 		</table>
 		<h2><?php esc_html_e( 'Topic notifications', 'yoohw-support-portal' ); ?></h2>
 		<?php if ( YoOhw_Support_Settings::uses_isolated_storage() ) : ?>
-			<p class="description"><?php esc_html_e( 'Topic notifications and reminders require WordPress posts/comments storage. Your saved preferences are retained while isolated storage is active.', 'yoohw-support-portal' ); ?></p>
-		<?php endif; ?>
-		<fieldset <?php disabled( YoOhw_Support_Settings::uses_isolated_storage() ); ?>>
-			<legend class="screen-reader-text"><?php esc_html_e( 'Topic notification controls', 'yoohw-support-portal' ); ?></legend>
+			<table class="form-table" role="presentation">
+			<?php self::text_field( 'isolated_email_admin_recipient', __( 'Admin notification recipient', 'yoohw-support-portal' ), get_option( 'admin_email' ), true ); ?>
+			<tr><th scope="row"><?php esc_html_e( 'Notifications', 'yoohw-support-portal' ); ?></th><td>
+			<?php
+			self::checkbox( 'isolated_email_admin', __( 'Notify the administrator when a new topic is published', 'yoohw-support-portal' ) );
+			self::checkbox( 'isolated_email_owner', __( 'Notify the topic owner about new replies', 'yoohw-support-portal' ) );
+			self::checkbox( 'isolated_email_participants', __( 'Notify previous participants about new replies', 'yoohw-support-portal' ) );
+			?>
+			</td></tr></table>
+			<p class="description"><?php esc_html_e( 'Changes apply to new events. Support emails link to the portal without including private message text. Reminders require WordPress posts/comments storage.', 'yoohw-support-portal' ); ?></p>
+		<?php else : ?>
 			<table class="form-table" role="presentation">
 			<?php self::text_field( 'email_admin_recipient', __( 'Admin notification recipient', 'yoohw-support-portal' ), get_option( 'admin_email' ), true ); ?>
 			<tr><th scope="row"><?php esc_html_e( 'Notifications', 'yoohw-support-portal' ); ?></th><td>
@@ -234,16 +322,20 @@ class YoOhw_Support_Email_Settings {
 			self::reminder_field( 'close', __( 'Topic closing warning', 'yoohw-support-portal' ), __( 'Hours counted on working days after the latest support reply to warn the topic owner. Must be earlier than auto-resolve. No closing warning is sent while auto-resolve is disabled. Leave empty or enter 0 to disable.', 'yoohw-support-portal' ) );
 			?>
 			</table>
-		</fieldset>
+		<?php endif; ?>
+		<?php if ( ! YoOhw_Support_Settings::uses_isolated_storage() ) : ?>
 		<p class="description"><?php
 		$resolve_hours = YoOhw_Support_Settings::auto_resolve_hours();
 		/* translators: %d: Number of hours after the latest support reply before automatic resolution. */
 		echo esc_html( $resolve_hours > 0 ? sprintf( __( 'Topics automatically resolve after %d hours counted on working days following the latest support reply without a customer response.', 'yoohw-support-portal' ), $resolve_hours ) : __( 'Auto-resolve is disabled. The saved closing warning is retained but will not be sent.', 'yoohw-support-portal' ) );
 		?> <a href="<?php echo esc_url( admin_url( 'options-general.php?page=yoohw-support-portal&tab=general#yoohw-auto-resolve-hours' ) ); ?>"><?php esc_html_e( 'Change in General', 'yoohw-support-portal' ); ?></a></p>
+		<?php endif; ?>
 		<p class="description"><?php esc_html_e( 'Disabling email does not disable auto-resolve. Re-enabling a notification applies to new events only; old events are not backfilled. Failed immediate notifications retry after 15 minutes, up to 3 times.', 'yoohw-support-portal' ); ?></p>
 		<h2><?php esc_html_e( 'Email appearance', 'yoohw-support-portal' ); ?></h2>
 		<table class="form-table" role="presentation"><tr><th scope="row"><?php esc_html_e( 'Email template', 'yoohw-support-portal' ); ?></th><td>
-		<?php self::checkbox( 'email_global_template', __( 'Apply the Support Portal template to all WordPress emails', 'yoohw-support-portal' ) ); ?>
+		<?php if ( ! YoOhw_Support_Settings::uses_isolated_storage() ) : ?>
+			<?php self::checkbox( 'email_global_template', __( 'Apply the Support Portal template to all WordPress emails', 'yoohw-support-portal' ) ); ?>
+		<?php endif; ?>
 		<p class="description"><?php esc_html_e( 'The global template applies in WordPress posts/comments mode. Support notifications and sample messages always use the portal template. Topic notification switches do not disable registration or password reset emails.', 'yoohw-support-portal' ); ?></p>
 		<?php self::checkbox( 'email_show_site_icon', __( 'Show the site icon in the email header', 'yoohw-support-portal' ) ); ?>
 		<p class="description"><?php esc_html_e( 'Uses the WordPress Site Icon shown in the Support Portal header.', 'yoohw-support-portal' ); ?></p>

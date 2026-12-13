@@ -32,8 +32,8 @@ try {
 		throw new RuntimeException( 'Native global email template must not load in isolated mode.' );
 	}
 	ob_start(); YoOhw_Support_Email_Settings::render_fields(); $fields = ob_get_clean();
-	if ( false === strpos( $fields, 'disabled' ) || ! has_action( 'admin_post_yoohw_support_email_preview' ) ) {
-		throw new RuntimeException( 'Isolated topic controls must be disabled while preview stays available.' );
+	if ( false === strpos( $fields, 'isolated_email_admin' ) || false !== strpos( $fields, 'email_followup_hours' ) || ! has_action( 'admin_post_yoohw_support_email_preview' ) || ! has_action( 'yoohw_isolated_mail' ) ) {
+		throw new RuntimeException( 'Isolated notification controls and worker are available independently of reminders.' );
 	}
 	$allow_sample = true;
 	if ( ! YoOhw_Support_Email_Template::send_test( 'sample@example.invalid' ) || 1 !== count( $samples ) || false === strpos( $samples[0]['message'], 'No support conversation data' ) ) {
@@ -41,7 +41,7 @@ try {
 	}
 	$allow_sample = false;
 	WP_CLI::log( 'notification-isolated-ok: native workers remain unloaded; queued hooks are inert' );
-	WP_CLI::log( 'email-settings-isolated-ok: disabled topic controls; shared sample test intercepted' );
+	WP_CLI::log( 'email-settings-isolated-ok: independent notification controls; shared sample test intercepted' );
 } finally {
 	remove_filter( 'pre_wp_mail', $mail_filter, PHP_INT_MAX );
 	remove_filter( 'pre_option_yoohw_support_portal_settings', $settings_filter );
