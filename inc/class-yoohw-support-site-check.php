@@ -694,12 +694,24 @@ class YoOhw_Support_Site_Check {
 	}
 
 	public static function route_conflicts_for_modes( array $modes ): array {
-		$types = array_diff( get_post_types( [ 'public' => true ], 'names' ), [ 'attachment' ] );
+		$types = array_filter( get_post_types( [], 'objects' ), 'is_post_type_viewable' );
+		unset( $types['attachment'] );
 		$conflicts = array_fill_keys( $modes, [] );
 		$page      = 1;
+		foreach ( $types as $type ) {
+			if ( ! $type->has_archive ) {
+				continue;
+			}
+			$url = get_post_type_archive_link( $type->name );
+			foreach ( $modes as $mode ) {
+				if ( $url && YoOhw_Support_Router::reserves_content_url( $url, $mode ) ) {
+					$conflicts[ $mode ][] = wp_parse_url( $url, PHP_URL_PATH );
+				}
+			}
+		}
 		do {
 			$posts = get_posts( [
-				'post_type'      => array_values( $types ),
+				'post_type'      => array_keys( $types ),
 				'post_status'    => 'publish',
 				'posts_per_page' => 200,
 				'paged'          => $page++,

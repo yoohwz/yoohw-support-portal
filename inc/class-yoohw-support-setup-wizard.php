@@ -123,7 +123,7 @@ class YoOhw_Support_Setup_Wizard {
 
 					<div class="yoohw-setup-note">
 						<strong><?php esc_html_e( 'Before you continue', 'yoohw-support-portal' ); ?></strong>
-						<span><?php esc_html_e( 'Switching modes later does not migrate or delete data. Dedicated database tables are created only after you finish setup with the isolated mode selected.', 'yoohw-support-portal' ); ?></span>
+						<span><?php esc_html_e( 'Switching modes later does not migrate or delete data. Dedicated database tables are prepared when you continue with isolated mode.', 'yoohw-support-portal' ); ?></span>
 					</div>
 
 					<div class="yoohw-setup-actions">

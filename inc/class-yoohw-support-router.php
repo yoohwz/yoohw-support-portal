@@ -35,7 +35,7 @@ class YoOhw_Support_Router {
 
 		self::register_rewrite_rules();
 		flush_rewrite_rules( false );
-		update_option( 'yoohw_support_routes_version', self::ROUTES_VERSION, false );
+		update_option( 'yoohw_support_routes_version', self::rules_version(), false );
 	}
 
 	public static function deactivate(): void {
@@ -80,12 +80,16 @@ class YoOhw_Support_Router {
 			return;
 		}
 
-		if ( get_option( 'yoohw_support_routes_version' ) === self::ROUTES_VERSION ) {
+		if ( get_option( 'yoohw_support_routes_version' ) === self::rules_version() ) {
 			return;
 		}
 
 		flush_rewrite_rules( false );
-		update_option( 'yoohw_support_routes_version', self::ROUTES_VERSION, false );
+		update_option( 'yoohw_support_routes_version', self::rules_version(), false );
+	}
+
+	private static function rules_version(): string {
+		return self::ROUTES_VERSION . ':' . ( self::uses_isolated_routes() ? 'isolated' : 'wordpress' );
 	}
 
 	public static function register_query_vars( array $vars ): array {
