@@ -17,6 +17,26 @@ add_filter(
 		return [ 'dedicated_portal_mode' => 'off' === $mode ? '' : $mode ];
 	}
 );
+
+$bulk = static function ( array $data, string $method = 'POST' ): array {
+	$_SERVER['REQUEST_METHOD'] = $method;
+	$_POST                     = $data;
+	$destination               = '';
+	$intercept                 = static function ( string $location, int $status ) use ( &$destination ): string {
+		$destination = $location;
+		throw new RuntimeException( 'Redirect intercepted.', $status );
+	};
+	add_filter( 'wp_redirect', $intercept, 0, 2 );
+	try {
+		YoOhw_Support_Admin_Topics::handle_form_submission();
+		return [ 200, '' ];
+	} catch ( RuntimeException $exception ) {
+		return [ $exception->getCode(), $destination ];
+	} finally {
+		remove_filter( 'wp_redirect', $intercept, 0 );
+		$_POST = [];
+	}
+};
 require_once ABSPATH . 'wp-admin/includes/admin.php';
 require dirname( __DIR__ ) . '/yoohw-support-portal.php';
 yoohw_support_portal_init();
@@ -27,7 +47,10 @@ $assert = static function ( bool $condition, string $message ): void {
 	}
 };
 $read = static function ( array $query = [] ): string {
-	$_GET = $query;
+	$_GET                   = $query;
+	$_REQUEST               = $query;
+	$_SERVER['HTTP_HOST']   = wp_parse_url( admin_url(), PHP_URL_HOST );
+	$_SERVER['REQUEST_URI'] = '/wp-admin/admin.php?' . http_build_query( [ 'page' => 'yoohw-support-topics' ] + $query );
 	ob_start();
 	try {
 		YoOhw_Support_Admin_Topics::render_page();
@@ -49,13 +72,17 @@ add_filter(
 	'wp_die_handler',
 	static function () {
 		return static function ( $message, $title, $args ): void {
-			throw new RuntimeException( $message, $args['response'] );
+			throw new RuntimeException( is_wp_error( $message ) ? $message->get_error_message() : (string) $message, $args['response'] );
 		};
 	}
 );
 
 $menu_callback = [ 'YoOhw_Support_Admin_Topics', 'register_menu' ];
 $assert( ( 'isolated' === $mode ) === ( false !== has_action( 'admin_menu', $menu_callback ) ), 'Menu registration must depend on isolated mode.' );
+$assert( 3 === has_action( 'init', [ 'YoOhw_Support_Database', 'maybe_upgrade' ] ), 'The schema is initialized on init.' );
+if ( 'off' !== $mode ) {
+	$assert( 4 === has_action( 'init', [ 'YoOhw_Support_Controller', 'handle_isolated_reply_submission' ] ), 'Portal reply processing runs after schema initialization.' );
+}
 $capability = YoOhw_Support_Capabilities::VIEW_ALL_TOPICS;
 $admin_ids  = get_users( [ 'role' => 'administrator', 'fields' => 'ID', 'number' => 1 ] );
 wp_set_current_user( (int) $admin_ids[0] );
@@ -64,6 +91,7 @@ if ( 'isolated' !== $mode ) {
 	require dirname( __DIR__ ) . '/inc/class-yoohw-support-admin-topics.php';
 	$reject( [], 403 );
 	$reject( [ 'topic_id' => '1' ], 403 );
+	$assert( 403 === $bulk( [ 'bulk_action' => 'top' ] )[0], 'The bulk handler must reject inactive storage modes.' );
 	WP_CLI::success( "Admin topics are disabled in $mode mode." );
 	return;
 }
@@ -76,21 +104,28 @@ foreach ( $tables as $table ) {
 }
 $token = 'ysp-admin-' . strtolower( wp_generate_password( 10, false, false ) );
 add_filter( 'pre_wp_mail', '__return_true' );
+$site_timezone = 'Asia/Ho_Chi_Minh';
+add_filter( 'pre_option_timezone_string', static function () use ( &$site_timezone ): string { return $site_timezone; } );
 $assert( false !== $wpdb->query( 'START TRANSACTION' ), 'Could not start fixture transaction.' );
 try {
 	$viewers = [];
-	foreach ( [ 'owner', 'other', 'staff' ] as $name ) {
+	foreach ( [ 'owner', 'other', 'staff', 'manager', 'manager-only' ] as $name ) {
 		$id = wp_insert_user( [ 'user_login' => "$token-$name", 'user_pass' => wp_generate_password(), 'role' => 'subscriber' ] );
 		$assert( is_int( $id ), 'Create a synthetic viewer.' );
 		$viewers[ $name ] = $id;
 	}
 	( new WP_User( $viewers['staff'] ) )->add_cap( $capability );
+	( new WP_User( $viewers['manager'] ) )->add_cap( $capability );
+	foreach ( [ 'manager', 'manager-only' ] as $name ) {
+		( new WP_User( $viewers[ $name ] ) )->add_cap( YoOhw_Support_Capabilities::MANAGE_TOPICS );
+	}
 	wp_set_current_user( $viewers['staff'] );
 	$assert( current_user_can( $capability ) && ! current_user_can( YoOhw_Support_Capabilities::MANAGE_TOPICS ), 'A read-only staff member needs no manage capability.' );
 	$menu = [];
 	call_user_func( $menu_callback );
 	$entry = reset( $menu );
 	$assert( $capability === $entry[1] && 'yoohw-support-topics' === $entry[2], 'Menu must use the existing read capability.' );
+	$assert( false !== has_action( 'load-' . $entry[5], [ 'YoOhw_Support_Admin_Topics', 'handle_form_submission' ] ), 'Bulk POST handling must be scoped to the list screen.' );
 
 	$assert( str_contains( $read( [ 's' => $token ] ), 'No topics found.' ), 'An empty search has a clear empty state.' );
 	$category_id = (int) get_option( 'default_category' );
@@ -111,11 +146,41 @@ try {
 	}
 	$assert( YoOhw_Support_Database::update_topic_status( $topics[0], 'resolved' ), 'Resolve one synthetic topic.' );
 	$assert( YoOhw_Support_Database::update_topic_status( $topics[2], 'resolved' ), 'Resolve another topic outside the selected category.' );
-	$assert( str_contains( $read( [ 's' => $token ] ), 'Topic pagination' ), 'More than 20 matching topics must paginate.' );
+	$first_page = $read( [ 's' => $token, 'filter_action' => 'Filter' ] );
+	$assert( str_contains( $first_page, 'Next page' ) && str_contains( $first_page, '21 items' ), 'More than 20 matching topics must paginate.' );
+	preg_match( "/class='next-page button' href='([^']+)'/", $first_page, $next_page );
+	$assert( isset( $next_page[1] ) && str_contains( $next_page[1], 'paged=2' ) && ! str_contains( $next_page[1], 'filter_action=' ), 'Page links must not repeat the filter submission.' );
 	$page_two = $read( [ 's' => $token, 'paged' => '2' ] );
 	$assert( 1 === substr_count( $page_two, 'class="row-title"' ), 'The last page contains only one matching row.' );
 	$filtered = $read( [ 's' => $token, 'topic_status' => 'resolved', 'topic_category' => (string) $category_id ] );
 	$assert( str_contains( $filtered, "$token topic 01" ) && ! str_contains( $filtered, "$token topic 02" ) && ! str_contains( $filtered, "$token topic 03" ), 'Status and category independently exclude nonmatching topics.' );
+	$assert( false !== $wpdb->update( YoOhw_Support_Database::topics_table(), [ 'created_at' => '2023-07-31 16:59:00' ], [ 'id' => $topics[0] ] ), 'Create a July topic in site time.' );
+	$assert( false !== $wpdb->update( YoOhw_Support_Database::topics_table(), [ 'created_at' => '2023-07-31 17:01:00' ], [ 'id' => $topics[1] ] ), 'Create an August topic on the same UTC day.' );
+	$date_filtered = $read( [ 's' => $token, 'm' => '202308' ] );
+	$assert( str_contains( $date_filtered, 'All dates' ) && str_contains( $date_filtered, 'value="202307"' ) && str_contains( $date_filtered, 'value="202308"' ), 'The date picker lists months in site time.' );
+	$assert( str_contains( $date_filtered, "$token topic 02" ) && ! str_contains( $date_filtered, "$token topic 01" ) && 1 === substr_count( $date_filtered, 'class="row-title"' ), 'The date filter uses site month boundaries.' );
+	$site_timezone = 'America/Asuncion';
+	$assert( false !== $wpdb->update( YoOhw_Support_Database::topics_table(), [ 'created_at' => '2023-11-01 02:55:00' ], [ 'id' => $topics[2] ] ), 'Create a topic shortly before local November.' );
+	$assert( false !== $wpdb->update( YoOhw_Support_Database::topics_table(), [ 'created_at' => '2023-11-01 03:15:00' ], [ 'id' => $topics[3] ] ), 'Create a topic shortly after local November.' );
+	$dst_filtered = $read( [ 's' => $token, 'm' => '202310' ] );
+	$assert( str_contains( $dst_filtered, "$token topic 03" ) && ! str_contains( $dst_filtered, "$token topic 04" ), 'The DST gap at the start of October must not shift the November boundary.' );
+	$site_timezone = 'Asia/Ho_Chi_Minh';
+	$assert( ! str_contains( $first_page, 'Bulk actions' ) && ! str_contains( $first_page, 'name="topic_ids[]"' ) && ! str_contains( $first_page, 'topic_status=trash' ), 'View-only staff cannot see the bulk controls or Trash.' );
+	$assert( str_contains( $first_page, 'subsubsub' ) && str_contains( $first_page, 'topic_status=resolved' ) && ! str_contains( $first_page, 'id="yoohw-topic-status"' ), 'Status views appear as WordPress list links.' );
+	$sorted = $read( [ 's' => $token, 'orderby' => 'title', 'order' => 'asc' ] );
+	$assert( strpos( $sorted, "$token topic 01" ) < strpos( $sorted, "$token topic 02" ), 'The Title column can sort ascending.' );
+	$special_search = 'R&D + #1';
+	$status_links   = $read( [ 's' => $special_search ] );
+	preg_match( '/href="([^"]*topic_status=resolved[^"]*)"/', $status_links, $status_link );
+	$status_params = [];
+	parse_str( (string) wp_parse_url( html_entity_decode( $status_link[1] ?? '' ), PHP_URL_QUERY ), $status_params );
+	$assert( $special_search === ( $status_params['s'] ?? '' ), 'Status links preserve literal search punctuation.' );
+	[ $code, $destination ] = $bulk( [ 's' => $special_search, 'topic_status' => 'open', 'search_topics' => 'Search topics', 'paged' => '2', 'current_paged' => '2', '_wpnonce' => 'never-in-url' ] );
+	$read_params = [];
+	parse_str( (string) wp_parse_url( $destination, PHP_URL_QUERY ), $read_params );
+	$assert( 303 === $code && $special_search === ( $read_params['s'] ?? '' ) && 'open' === ( $read_params['topic_status'] ?? '' ) && ! isset( $read_params['_wpnonce'] ) && ! isset( $read_params['paged'] ), 'Search redirects to a clean URL with the active view and literal punctuation.' );
+	[ $code, $destination ] = $bulk( [ 's' => $special_search, 'search_topics' => 'Search topics', 'paged' => '3', 'current_paged' => '2' ] );
+	$assert( 303 === $code && str_contains( $destination, 'paged=3' ), 'Submitting an edited page number keeps the target page.' );
 	$assert( str_contains( $read( [ 'topic_id' => (string) $topics[0] ] ), 'No replies yet.' ), 'A topic can be read before receiving any replies.' );
 
 	add_shortcode( 'ysp_admin_test', static function (): string { return 'unexpected shortcode execution'; } );
@@ -136,6 +201,101 @@ try {
 	$second = strpos( $detail, 'Second reply' );
 	$assert( false !== $first && false !== $second && $first < $second && ! str_contains( $detail, 'Reply from a different topic' ), 'Show every reply in order for the selected topic only.' );
 	$assert( str_contains( $detail, '[ysp_admin_test]' ) && ! str_contains( $detail, 'example.invalid' ) && str_contains( $detail, $topic['public_key'] ) && ! str_contains( $detail, '<form' ), 'Message markup stays inert and replying remains on the portal.' );
+
+	$request = [
+		'bulk_action' => 'top',
+		'action'      => 'resolve',
+		'action2'     => 'reopen',
+		'topic_ids'   => array_map( 'strval', [ $topics[0], $topics[1], $topics[3], $topics[3], PHP_INT_MAX ] ),
+		's'           => $token,
+		'redirect_to' => 'https://example.invalid/',
+	];
+	foreach ( [ 'staff', 'manager-only', 'owner' ] as $viewer ) {
+		wp_set_current_user( $viewers[ $viewer ] );
+		$request['_wpnonce'] = wp_create_nonce( 'bulk-yoohw-support-topics' );
+		$assert( 403 === $bulk( $request )[0], 'The bulk action must require both support capabilities.' );
+	}
+	wp_set_current_user( $viewers['manager'] );
+	$request['_wpnonce'] = wp_create_nonce( 'bulk-yoohw-support-topics' );
+	$controls = $read( [ 's' => $token ] );
+	$assert( 2 === substr_count( $controls, 'name="bulk_action"' ) && str_contains( $controls, 'Mark as resolved' ) && str_contains( $controls, 'Reopen' ) && str_contains( $controls, 'Move to Trash' ), 'Managers can apply bulk actions at both ends of the list.' );
+	$assert( 200 === $bulk( $request, 'GET' )[0], 'GET requests must not trigger a bulk action.' );
+	$assert( 403 === $bulk( array_merge( $request, [ '_wpnonce' => 'invalid' ] ) )[0], 'Invalid nonce must be denied.' );
+	$without_nonce = $request;
+	unset( $without_nonce['_wpnonce'] );
+	$assert( 403 === $bulk( $without_nonce )[0], 'A missing POST nonce must be denied.' );
+	$assert( 400 === $bulk( array_merge( $request, [ 'action' => 'delete' ] ) )[0], 'Permanent deletion is outside the action allowlist.' );
+	$assert( 400 === $bulk( array_merge( $request, [ 'topic_ids' => [ (string) $topics[1], [ '2' ] ] ] ) )[0], 'Reject a malformed selection before any write.' );
+	$assert( 400 === $bulk( array_merge( $request, [ 'topic_ids' => array_fill( 0, 21, (string) $topics[1] ) ] ) )[0], 'Reject more than one page of selected IDs.' );
+	[ $code, $destination ] = $bulk( array_merge( $request, [ 'topic_ids' => [] ] ) );
+	$assert( 303 === $code && str_contains( $destination, 'yoohw_bulk_result=empty' ), 'No selection returns the empty selection notice.' );
+	[ $code, $destination ] = $bulk( array_merge( $request, [ 's' => $special_search, 'topic_ids' => [] ] ) );
+	$action_params = [];
+	parse_str( (string) wp_parse_url( $destination, PHP_URL_QUERY ), $action_params );
+	$assert( 303 === $code && $special_search === ( $action_params['s'] ?? '' ) && ! isset( $action_params['_wpnonce'] ), 'Action redirects preserve literal punctuation without a nonce in the URL.' );
+	$assert( 'open' === YoOhw_Support_Database::get_topic_by_id( $topics[1] )['status'], 'Rejected requests do not change status.' );
+
+	[ $code, $destination ] = $bulk( $request );
+	$assert( 303 === $code && str_contains( $destination, 'yoohw_bulk_count=2' ) && str_contains( $destination, 's=' . $token ) && ! str_contains( $destination, 'example.invalid' ), 'Resolve only eligible rows and redirect with the known filter.' );
+	$assert( 'resolved' === YoOhw_Support_Database::get_topic_by_id( $topics[1] )['status'] && 'resolved' === YoOhw_Support_Database::get_topic_by_id( $topics[3] )['status'], 'The selected open topics are resolved.' );
+	$assert( 'open' === YoOhw_Support_Database::get_topic_by_id( $topics[4] )['status'] && 2 === YoOhw_Support_Database::count_replies( $topics[0] ), 'Unrelated topic and replies are preserved.' );
+	$previous_time = '2023-02-03 04:05:06';
+	$wpdb->update( YoOhw_Support_Database::topics_table(), [ 'updated_at' => $previous_time ], [ 'id' => $topics[1] ] );
+	[ $code, $destination ] = $bulk( $request );
+	$assert( 303 === $code && str_contains( $destination, 'yoohw_bulk_count=0' ) && $previous_time === YoOhw_Support_Database::get_topic_by_id( $topics[1] )['updated_at'], 'Repeating the action does not churn timestamps.' );
+	[ $code, $destination ] = $bulk( array_merge( $request, [ 'bulk_action' => 'bottom' ] ) );
+	$assert( 303 === $code && str_contains( $destination, 'yoohw_bulk_result=reopen' ) && str_contains( $destination, 'yoohw_bulk_count=3' ), 'The bottom control uses its own reopen action.' );
+	$assert( 'open' === YoOhw_Support_Database::get_topic_by_id( $topics[1] )['status'] && 'resolved' === YoOhw_Support_Database::get_topic_by_id( $topics[2] )['status'], 'Reopen only the selected topics.' );
+
+	// An incomplete migration must not make v2 data available to v3 readers and writers.
+	$old_schema = static function (): string { return '2'; };
+	$schema_filter = 'pre_option_' . YoOhw_Support_Database::VERSION_OPTION;
+	add_filter( $schema_filter, $old_schema );
+	$assert( null === YoOhw_Support_Database::get_topic_by_id( $topics[0], true ) && [] === YoOhw_Support_Database::get_replies( $topics[0], true ), 'Incomplete schema reads fail closed, even for Trash staff.' );
+	$assert( false === YoOhw_Support_Database::update_topics_trash( [ $topics[0] ], true ), 'Incomplete schema cannot change Trash state.' );
+	remove_filter( $schema_filter, $old_schema );
+
+	$reply = YoOhw_Support_Database::get_replies( $topics[0] )[0];
+	$reply_action = [
+		'yoohw_row_action' => 'trash_reply:' . $reply['id'],
+		'return_topic'     => (string) $topics[1],
+		'_wpnonce'         => $request['_wpnonce'],
+	];
+	[ $code, $destination ] = $bulk( $reply_action );
+	$assert( 303 === $code && str_contains( $destination, 'yoohw_bulk_count=0' ), 'A reply cannot be trashed through a different topic.' );
+	$reply_action['return_topic'] = (string) $topics[0];
+	[ $code, $destination ] = $bulk( $reply_action );
+	$assert( 303 === $code && str_contains( $destination, 'yoohw_bulk_count=1' ) && str_contains( $destination, 'topic_id=' . $topics[0] ), 'A reply is trashed and redirects to its topic.' );
+	$assert( 1 === YoOhw_Support_Database::count_replies( $topics[0] ) && 2 === count( YoOhw_Support_Database::get_replies( $topics[0], true ) ), 'Portal replies exclude Trash while staff can restore them.' );
+	$assert( str_contains( $read( [ 'topic_id' => (string) $topics[0] ] ), 'This reply is in Trash.' ), 'Manager detail identifies a trashed reply.' );
+
+	$trash_request = array_merge( $request, [ 'action' => 'trash', 'topic_ids' => [ (string) $topics[0], (string) $topics[2] ] ] );
+	$before_counts = YoOhw_Support_Database::topic_status_counts( true );
+	[ $code, $destination ] = $bulk( $trash_request );
+	$assert( 303 === $code && str_contains( $destination, 'yoohw_bulk_count=2' ), 'Bulk Move to Trash changes two selected topics.' );
+	$trashed_topic = YoOhw_Support_Database::get_topic_by_id( $topics[0], true );
+	$assert( ! empty( $trashed_topic['trashed_at'] ) && null === YoOhw_Support_Database::get_topic( $trashed_topic['public_key'] ), 'A trashed topic is hidden on its public route.' );
+	$assert( 0 === YoOhw_Support_Database::count_replies( $topics[0] ) && [] === YoOhw_Support_Database::get_replies( $topics[0] ), 'The trashed parent hides all replies.' );
+	$assert( is_wp_error( YoOhw_Support_Database::create_reply( [ 'topic_id' => $topics[0], 'author_id' => $viewers['owner'], 'content' => 'Not stored' ] ) ), 'Persistence rejects replies on a trashed topic.' );
+	$assert( 0 === YoOhw_Support_Database::update_topics_status( [ $topics[0] ], 'resolved' ), 'Resolve does not change a trashed topic.' );
+	$assert( 0 === YoOhw_Support_Database::update_reply_trash( $topics[0], $reply['id'], false ), 'Reply restoration requires a live parent.' );
+	$after_counts = YoOhw_Support_Database::topic_status_counts( true );
+	$assert( $before_counts['all'] - 2 === $after_counts['all'] && $before_counts['trash'] + 2 === $after_counts['trash'], 'All excludes the topics counted in Trash.' );
+	$trash_list = $read( [ 's' => $token, 'topic_status' => 'trash' ] );
+	$assert( 2 === substr_count( $trash_list, 'class="row-title"' ) && str_contains( $trash_list, '>Restore<' ) && ! str_contains( $trash_list, 'Mark as resolved' ), 'Trash contains only trashed topics and offers restoration.' );
+	$assert( ! str_contains( $read( [ 's' => $token ] ), "$token topic 01" ), 'Search on All does not return trashed topics.' );
+	wp_set_current_user( $viewers['staff'] );
+	$reject( [ 'topic_status' => 'trash' ], 403 );
+	$reject( [ 'topic_id' => (string) $topics[0] ], 404 );
+	wp_set_current_user( $viewers['manager'] );
+	[ $code, $destination ] = $bulk( array_merge( $trash_request, [ 'action' => 'restore', 'topic_status' => 'trash' ] ) );
+	$assert( 303 === $code && str_contains( $destination, 'yoohw_bulk_count=2' ) && str_contains( $destination, 'topic_status=trash' ), 'Restore preserves the active view in the redirect.' );
+	$assert( 'open' === YoOhw_Support_Database::get_topic_by_id( $topics[0] )['status'] && 'resolved' === YoOhw_Support_Database::get_topic_by_id( $topics[2] )['status'], 'Restoration preserves the topic status.' );
+	$assert( 1 === YoOhw_Support_Database::count_replies( $topics[0] ), 'Topic restoration keeps an independently trashed reply hidden.' );
+	$reply_action['yoohw_row_action'] = 'restore_reply:' . $reply['id'];
+	$assert( 303 === $bulk( $reply_action )[0] && 2 === YoOhw_Support_Database::count_replies( $topics[0] ), 'Restoring a reply makes it visible again.' );
+	$row_request = [ 'yoohw_row_action' => 'trash:' . $topics[4], '_wpnonce' => $request['_wpnonce'] ];
+	$assert( 303 === $bulk( $row_request )[0] && null === YoOhw_Support_Database::get_topic_by_id( $topics[4] ), 'The individual topic row action is functional.' );
 	$reject( [ 'topic_id' => [ '1' ] ], 404 );
 	$reject( [ 'topic_id' => (string) PHP_INT_MAX ], 404 );
 	foreach ( [ 0, $viewers['owner'], $viewers['other'] ] as $id ) {
