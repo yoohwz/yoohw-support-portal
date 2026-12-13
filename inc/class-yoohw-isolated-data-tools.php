@@ -47,24 +47,40 @@ final class YoOhw_Isolated_Data_Tools {
 	}
 
 	public static function download(): void {
-		if ( 'POST' !== ( $_SERVER['REQUEST_METHOD'] ?? '' ) || ! self::can_export()
-			|| ! self::current_authority( YoOhw_Support_Capabilities::EXPORT_TOPICS ) || ! YoOhw_Support_Database::data_tools_policy() ) {
-			self::denied();
+		global $wpdb;
+		$show_errors = $wpdb->hide_errors();
+		try {
+			if ( 'POST' !== ( $_SERVER['REQUEST_METHOD'] ?? '' ) || ! self::can_export()
+				|| ! self::current_authority( YoOhw_Support_Capabilities::EXPORT_TOPICS ) || ! YoOhw_Support_Database::data_tools_policy() ) {
+				self::denied();
+			}
+			check_admin_referer( self::EXPORT_ACTION );
+			while ( ob_get_level() ) {
+				ob_end_clean();
+			}
+			nocache_headers();
+			header( 'Cache-Control: private, no-store, max-age=0' );
+			header( 'Content-Type: application/json; charset=UTF-8' );
+			header( 'Content-Disposition: attachment; filename="support-conversations.json"' );
+			header( 'X-Content-Type-Options: nosniff' );
+			self::write_export();
+		} finally {
+			$wpdb->show_errors( $show_errors );
 		}
-		check_admin_referer( self::EXPORT_ACTION );
-		while ( ob_get_level() ) {
-			ob_end_clean();
-		}
-		nocache_headers();
-		header( 'Cache-Control: private, no-store, max-age=0' );
-		header( 'Content-Type: application/json; charset=UTF-8' );
-		header( 'Content-Disposition: attachment; filename="support-conversations.json"' );
-		header( 'X-Content-Type-Options: nosniff' );
-		self::write_export();
 		exit;
 	}
 
 	public static function write_export(): void {
+		global $wpdb;
+		$show_errors = $wpdb->hide_errors();
+		try {
+			self::stream_export();
+		} finally {
+			$wpdb->show_errors( $show_errors );
+		}
+	}
+
+	private static function stream_export(): void {
 		$bounds = YoOhw_Support_Database::export_bounds();
 		$complete = null !== $bounds;
 		$after = 0;

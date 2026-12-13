@@ -182,6 +182,35 @@ try {
 		remove_filter( 'query', $read_failure );
 	}
 
+	$user_lookup_failure = static function ( string $query ) use ( $wpdb ): string {
+		return false !== strpos( $query, "FROM {$wpdb->users} WHERE ID = " ) ? 'SELECT * FROM yoohw_missing_data_tools_user_test' : $query;
+	};
+	add_filter( 'query', $user_lookup_failure );
+	$previous_show_errors = $wpdb->show_errors();
+	ob_start();
+	try {
+		YoOhw_Isolated_Data_Tools::write_export();
+		$failed_auth = json_decode( ob_get_contents(), true, 512, JSON_THROW_ON_ERROR );
+		$assert( false === $failed_auth['complete'] && [] === $failed_auth['topics'], 'A core user lookup SQL error cannot corrupt the JSON or expose data.' );
+		$assert( $wpdb->show_errors, 'The export restores the previous database display setting.' );
+	} finally {
+		ob_end_clean();
+		$wpdb->show_errors( $previous_show_errors );
+		remove_filter( 'query', $user_lookup_failure );
+	}
+	$utf8_option = maybe_serialize( [ 'dedicated_portal_mode' => 'isolated', 'email_from_name' => 'Café' ] );
+	$converted = $wpdb->prepare( 'SELECT %s AS option_value, SHA2(CONVERT(%s USING latin1), 256) AS policy_digest', $utf8_option, $utf8_option );
+	$legacy_charset = static function ( string $query ) use ( $converted ): string {
+		return 0 === strpos( $query, 'SELECT option_value' ) ? $converted : $query;
+	};
+	add_filter( 'query', $legacy_charset );
+	try {
+		$assert( hash( 'sha256', str_replace( 'é', chr( 233 ), $utf8_option ) ) === YoOhw_Support_Database::data_tools_policy(),
+			'The database digest is stable when the fetched option uses a different charset.' );
+	} finally {
+		remove_filter( 'query', $legacy_charset );
+	}
+
 	[ , , $wrong_parent ] = $http( $confirmation_url( 'reply', $other, $trashed ), $cookies['manager'] );
 	$assert( false !== strpos( $wrong_parent, 'There are no matching items' ) && false === strpos( $wrong_parent, 'name="purge_confirmed"' ), 'A reply cannot be confirmed under the wrong parent.' );
 	[ , , $viewer ] = $http( $confirmation_url( 'replies', $root ), $cookies['viewer'] );

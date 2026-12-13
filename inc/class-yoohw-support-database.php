@@ -891,12 +891,14 @@ class YoOhw_Support_Database {
 			return null;
 		}
 		$rows = self::data_rows( $wpdb->prepare(
-			"SELECT option_value FROM {$wpdb->options} WHERE option_name = %s",
+			"SELECT option_value, SHA2(option_value, 256) AS policy_digest FROM {$wpdb->options} WHERE option_name = %s",
 			YoOhw_Support_Settings::OPTION_NAME
 		) );
-		$raw = $rows[0]['option_value'] ?? '';
-		$saved = maybe_unserialize( $raw );
-		return is_array( $saved ) && YoOhw_Support_Settings::STORAGE_ISOLATED === ( $saved['dedicated_portal_mode'] ?? '' ) ? hash( 'sha256', $raw ) : null;
+		$saved = maybe_unserialize( $rows[0]['option_value'] ?? '' );
+		$digest = $rows[0]['policy_digest'] ?? '';
+		// Hash the stored bytes in SQL, before a legacy column charset is converted for PHP.
+		return is_array( $saved ) && YoOhw_Support_Settings::STORAGE_ISOLATED === ( $saved['dedicated_portal_mode'] ?? '' )
+			&& 1 === preg_match( '/^[a-f0-9]{64}$/D', $digest ) ? $digest : null;
 	}
 
 	/** Read an exact confirmation set in one statement. One extra row signals a remaining batch. */
