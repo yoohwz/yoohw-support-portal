@@ -460,16 +460,22 @@ class YoOhw_Support_Admin_Topics {
 		require_once __DIR__ . '/class-yoohw-support-topics-list-table.php';
 		$table = new YoOhw_Support_Topics_List_Table( self::page_url() );
 		$table->prepare_items();
+		$can_export = YoOhw_Isolated_Data_Tools::can_export();
 		?>
 		<div class="wrap">
-			<h1><?php esc_html_e( 'Support topics', 'yoohw-support-portal' ); ?></h1>
-			<?php if ( YoOhw_Isolated_Data_Tools::can_export() ) : ?>
-				<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
-					<input type="hidden" name="action" value="<?php echo esc_attr( YoOhw_Isolated_Data_Tools::EXPORT_ACTION ); ?>">
-					<?php wp_nonce_field( YoOhw_Isolated_Data_Tools::EXPORT_ACTION ); ?>
-					<button class="button" type="submit"><?php esc_html_e( 'Export topics and replies (JSON)', 'yoohw-support-portal' ); ?></button>
-					<p class="description"><?php esc_html_e( 'Includes messages, moderation and Trash across all isolated conversations. Keep the downloaded file private.', 'yoohw-support-portal' ); ?></p>
-				</form>
+			<div class="yoohw-support-topics-header">
+				<h1><?php esc_html_e( 'Support topics', 'yoohw-support-portal' ); ?></h1>
+				<?php if ( $can_export ) : ?>
+					<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
+						<input type="hidden" name="action" value="<?php echo esc_attr( YoOhw_Isolated_Data_Tools::EXPORT_ACTION ); ?>">
+						<?php wp_nonce_field( YoOhw_Isolated_Data_Tools::EXPORT_ACTION ); ?>
+						<button class="button" type="submit" aria-describedby="yoohw-topics-export-description"><?php esc_html_e( 'Export topics and replies (JSON)', 'yoohw-support-portal' ); ?></button>
+					</form>
+				<?php endif; ?>
+			</div>
+			<hr class="wp-header-end">
+			<?php if ( $can_export ) : ?>
+				<p class="description" id="yoohw-topics-export-description"><?php esc_html_e( 'Includes messages, moderation and Trash across all isolated conversations. Keep the downloaded file private.', 'yoohw-support-portal' ); ?></p>
 			<?php endif; ?>
 			<form method="post" action="<?php echo esc_url( self::page_url() ); ?>">
 				<?php self::render_bulk_notice(); ?>
