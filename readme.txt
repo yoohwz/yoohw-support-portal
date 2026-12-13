@@ -4,7 +4,7 @@ Tags: customer support, help desk, ticket system, helpdesk, support
 Requires at least: 6.2
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.1.4
+Stable tag: 1.2.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -34,6 +34,12 @@ Use a dedicated support area or embed individual forms and topic lists in pages 
 * Frontend dates and times can follow site settings or each visitor’s browser locale and timezone, with a site-formatted fallback.
 * Responsive portal layouts and an optional YoOhw footer credit, disabled by default.
 * First-run setup guidance to help choose the appropriate storage mode.
+
+= Isolated support administration =
+
+* Browse, search, and filter isolated conversations under **Support topics > All topics** in wp-admin. Authorized staff can edit topics, moderate replies, reply from wp-admin, and manage Trash.
+* Manage dedicated support categories with access-code or role-based rules under **Support topics > Categories**.
+* Export isolated conversation records as JSON with the appropriate permissions, or permanently delete trashed content after confirmation.
 
 = Attachments, email, and automation =
 
@@ -187,17 +193,22 @@ Third-party components and their license notices are documented in `third-party-
 
 == Changelog ==
 
-= 1.1.4 =
-Release date: Nov 28, 2026
+= 1.2.0 =
+Release date: Dec 13, 2026
 
-* New: Show the WordPress Site Icon beside the site name and heading in Support Portal emails. Turn it off under Emails > Email template.
-* Improved: Use a teal primary color and a light green-gray background by default. Saved colors are preserved.
-* Security: Require the existing support read capability when WordPress 7.2 Core Abilities query content or users on a Support Portal site.
-* Fixed: Include WordPress-generated companion files when securing legacy support attachments or resuming a relocation.
-* Improved: Support topic actions on the WordPress admin bar align with their labels on desktop and appear as icons on mobile.
-* Fixed: Keep the portal header below the fixed WordPress admin bar while scrolling. The keyboard skip link stays visible when focused and moves focus to the main content.
+* Manage isolated conversations in wp-admin under Support topics. Search and filter topics, edit them or use Quick Edit, resolve or reopen in bulk, and read, write, edit, or moderate replies in the conversation timeline. Topics and replies can be moved to Trash and restored.
+* Set up dedicated support categories in isolated mode. Choose an access code or WordPress user roles and apply parent-category rules to child categories. Existing topic assignments are retained. Post categories show Support Portal access fields in WordPress posts/comments mode.
+* Send optional isolated-topic and reply notifications with private conversation links. Failed deliveries can retry, and successful sends are tracked to avoid duplicates.
+* Set Working days, follow-up reminders, customer closing warnings, and auto-resolve for isolated topics. Working days can also appear on the new-topic form.
+* Enable private uploads for new isolated topics and replies. Set file limits and choose previews or download links. File delivery checks access to the related conversation.
+* Export isolated topics and replies as JSON with the appropriate permissions. Delete trashed topics or replies permanently, or use Empty Trash, after reviewing and confirming the selection.
+* See reply counts and jump to the latest reply from isolated topic lists. Authorized staff can also see customer join dates and conversation statistics.
+* Improve spacing in the isolated reply editor and keep Support Portal settings accessible when dedicated portal mode is off.
 
 == Upgrade Notice ==
+
+= 1.2.0 =
+For isolated storage, add a category under Support topics > Categories and set its access method to accept new topics after updating. Existing topics and replies are retained.
 
 = 1.1.4 =
 If you previously secured a legacy support attachment that has WordPress-generated companion files, rerun `wp ysp attachments secure <id>` for that attachment in WordPress posts/comments mode to relocate any remaining companions.
