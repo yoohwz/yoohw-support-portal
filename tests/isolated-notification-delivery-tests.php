@@ -105,6 +105,24 @@ try {
 	$assert( str_contains( $mail_data['message'], '/support/topics/' ) && ! str_contains( $mail_data['message'] . $mail_data['subject'], 'synthetic private' ), 'Email contains an authenticated portal destination without conversation text.' );
 	$assert( null === $wpdb->get_var( $wpdb->prepare( "SELECT mail_state FROM {$topics_table} WHERE id = %d", $admin_topic ) ), 'Terminal events clear recipient state.' );
 
+	$delay_topic = $topic( $users['owner'] );
+	$fail_lookup = static function ( string $query ) use ( $topics_table ): string {
+		return str_starts_with( $query, "SELECT * FROM {$topics_table} WHERE id =" ) ? 'SELECT * FROM yoohw_missing_email_test_table' : $query;
+	};
+	$attempts = [];
+	$show_errors = $wpdb->suppress_errors( true );
+	add_filter( 'query', $fail_lookup );
+	try {
+		YoOhw_Isolated_Email_Notification::run();
+	} finally {
+		remove_filter( 'query', $fail_lookup );
+		$wpdb->suppress_errors( $show_errors );
+	}
+	$assert( [] === $attempts && time() < (int) $wpdb->get_var( $wpdb->prepare( "SELECT mail_due FROM {$topics_table} WHERE id = %d", $delay_topic ) ), 'A failed source lookup defers the event without calling mail.' );
+	$advance( $topics_table, $delay_topic );
+	YoOhw_Isolated_Email_Notification::run();
+	$assert( [ $admin ] === $attempts, 'An event deferred because of a read error sends after recovery.' );
+
 	$event = $reply( $id, $users['actor'] );
 	$failure = $email['staff'];
 	$attempts = [];

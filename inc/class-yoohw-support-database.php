@@ -358,10 +358,10 @@ class YoOhw_Support_Database {
 		);
 	}
 
-	public static function earlier_mail_participants( int $topic_id, int $reply_id ): array {
+	public static function earlier_mail_participants( int $topic_id, int $reply_id ): ?array {
 		global $wpdb;
 		$table = esc_sql( self::replies_table() );
-		return (array) $wpdb->get_results(
+		$rows = $wpdb->get_results(
 			$wpdb->prepare(
 				"SELECT author_id, MAX(id) AS proof FROM {$table}
 				WHERE topic_id = %d AND id < %d AND trashed_at IS NULL AND moderation_status = 'approved'
@@ -371,6 +371,7 @@ class YoOhw_Support_Database {
 			),
 			ARRAY_A
 		);
+		return $wpdb->last_error ? null : (array) $rows;
 	}
 
 	/** @return int|false Changed rows, or false if the moderation request failed. */

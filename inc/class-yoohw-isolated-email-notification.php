@@ -61,13 +61,22 @@ class YoOhw_Isolated_Email_Notification extends YoOhw_Support_Email_Template {
 		$topic_id = (int) $event['topic_id'];
 		$reply_id = $is_reply ? (int) $event['id'] : 0;
 		$source   = self::source( $topic_id, $reply_id );
+		if ( is_wp_error( $source ) && is_array( $state ) ) {
+			YoOhw_Support_Database::replace_mail_event( $is_reply, $event, $state, time() + self::RETRY_DELAY );
+			return;
+		}
 		if ( ! is_array( $state ) || ! $source ) {
 			YoOhw_Support_Database::replace_mail_event( $is_reply, $event, null, null );
 			return;
 		}
 		$settings = YoOhw_Support_Email_Settings::isolated_settings( true );
 		if ( ! isset( $state['targets'] ) ) {
-			$state['targets'] = self::targets( $source, $reply_id, $state, $settings );
+			$targets = self::targets( $source, $reply_id, $state, $settings );
+			if ( null === $targets ) {
+				YoOhw_Support_Database::replace_mail_event( $is_reply, $event, $state, time() + self::RETRY_DELAY );
+				return;
+			}
+			$state['targets'] = $targets;
 		}
 
 		// A previous worker may have stopped after handing a message to the transport.
@@ -96,7 +105,12 @@ class YoOhw_Isolated_Email_Notification extends YoOhw_Support_Email_Template {
 			$event['mail_state'] = wp_json_encode( $state );
 			$event['mail_due'] = $claim_due;
 
-			if ( false === self::deliver( $topic_id, $reply_id, $state, $target ) && $target['attempts'] < self::ATTEMPTS ) {
+			$result = self::deliver( $topic_id, $reply_id, $state, $target );
+			if ( is_wp_error( $result ) ) {
+				// The transport was never called, so this read failure does not consume a send attempt.
+				--$target['attempts'];
+			}
+			if ( ( false === $result || is_wp_error( $result ) ) && $target['attempts'] < self::ATTEMPTS ) {
 				$target['status'] = 'pending';
 				$target['next']   = time() + self::RETRY_DELAY;
 				$next_due = min( $next_due ?? PHP_INT_MAX, $target['next'] );
@@ -108,10 +122,21 @@ class YoOhw_Isolated_Email_Notification extends YoOhw_Support_Email_Template {
 		YoOhw_Support_Database::replace_mail_event( $is_reply, $event, null === $next_due ? null : $state, $next_due );
 	}
 
-	private static function source( int $topic_id, int $reply_id ): ?array {
+	/** @return array|WP_Error|null Visible source, transient read error, or unavailable source. */
+	private static function source( int $topic_id, int $reply_id ) {
+		global $wpdb;
 		$topic = YoOhw_Support_Database::get_topic_by_id( $topic_id );
+		if ( $wpdb->last_error ) {
+			return new WP_Error( 'yoohw_isolated_mail_read' );
+		}
+		if ( ! $topic ) {
+			return null;
+		}
 		$reply = $reply_id ? YoOhw_Support_Database::get_reply_for_edit( $topic_id, $reply_id ) : null;
-		if ( ! $topic || ( $reply_id && ( ! $reply || 'approved' !== $reply['moderation_status'] ) ) ) {
+		if ( $wpdb->last_error ) {
+			return new WP_Error( 'yoohw_isolated_mail_read' );
+		}
+		if ( $reply_id && ( ! $reply || 'approved' !== $reply['moderation_status'] ) ) {
 			return null;
 		}
 		return [ 'topic' => $topic, 'actor' => $reply['author_id'] ?? $topic['author_id'] ];
@@ -129,7 +154,7 @@ class YoOhw_Isolated_Email_Notification extends YoOhw_Support_Email_Template {
 		return $user ? strtolower( sanitize_email( $user->user_email ) ) : '';
 	}
 
-	private static function targets( array $source, int $reply_id, array $state, array $settings ): array {
+	private static function targets( array $source, int $reply_id, array $state, array $settings ): ?array {
 		$targets = [];
 		$seen    = [];
 		$add     = static function ( string $channel, string $email, int $user = 0, int $proof = 0 ) use ( &$targets, &$seen ): void {
@@ -165,7 +190,11 @@ class YoOhw_Isolated_Email_Notification extends YoOhw_Support_Email_Template {
 		}
 		$seen[ $owner_email ] = true;
 		if ( self::enabled( 'participants', $state, $settings ) ) {
-			foreach ( YoOhw_Support_Database::earlier_mail_participants( $source['topic']['id'], $reply_id ) as $entry ) {
+			$participants = YoOhw_Support_Database::earlier_mail_participants( $source['topic']['id'], $reply_id );
+			if ( null === $participants ) {
+				return null;
+			}
+			foreach ( $participants as $entry ) {
 				$user = (int) $entry['author_id'];
 				if ( $user !== $owner && $user !== $actor && user_can( $user, YoOhw_Support_Capabilities::VIEW_ALL_TOPICS ) ) {
 					$add( 'participants', self::mailbox( $user ), $user, (int) $entry['proof'] );
@@ -175,15 +204,21 @@ class YoOhw_Isolated_Email_Notification extends YoOhw_Support_Email_Template {
 		return $targets;
 	}
 
-	/** Only an explicit false from the mail transport is eligible for retry. */
-	private static function deliver( int $topic_id, int $reply_id, array $state, array $target ): ?bool {
+	/** @return bool|WP_Error|null Transport result, read failure before send, or no replay. */
+	private static function deliver( int $topic_id, int $reply_id, array $state, array $target ) {
 		$channel  = $target['channel'];
 		$settings = YoOhw_Support_Email_Settings::isolated_settings( true );
 		$source   = self::source( $topic_id, $reply_id );
+		if ( is_wp_error( $source ) ) {
+			return $source;
+		}
 		if ( ! $source || ! self::enabled( $channel, $state, $settings ) ) {
 			return null;
 		}
 		$email = self::recipient( $topic_id, $reply_id, $source, $state, $target, $settings );
+		if ( is_wp_error( $email ) ) {
+			return $email;
+		}
 		if ( ! is_email( $email ) || ! hash_equals( $target['address'], YoOhw_Support_Email_Settings::address_fingerprint( $email ) ) ) {
 			return null;
 		}
@@ -200,7 +235,9 @@ class YoOhw_Isolated_Email_Notification extends YoOhw_Support_Email_Template {
 		}
 	}
 
-	private static function recipient( int $topic_id, int $reply_id, array $source, array $state, array $target, array $settings ): string {
+	/** @return string|WP_Error Current allowed address, empty address, or transient read failure. */
+	private static function recipient( int $topic_id, int $reply_id, array $source, array $state, array $target, array $settings ) {
+		global $wpdb;
 		if ( 'admin' === $target['channel'] ) {
 			$email = YoOhw_Support_Email_Settings::isolated_address( $settings );
 			return hash_equals( $state['admin_address'], YoOhw_Support_Email_Settings::address_fingerprint( $email ) ) ? $email : '';
@@ -232,6 +269,9 @@ class YoOhw_Isolated_Email_Notification extends YoOhw_Support_Email_Template {
 			return '';
 		}
 		$proof = YoOhw_Support_Database::get_reply_for_edit( $topic_id, $target['proof'] );
+		if ( $wpdb->last_error ) {
+			return new WP_Error( 'yoohw_isolated_mail_read' );
+		}
 		return $proof && 'approved' === $proof['moderation_status'] && $proof['author_id'] === $user ? $email : '';
 	}
 }

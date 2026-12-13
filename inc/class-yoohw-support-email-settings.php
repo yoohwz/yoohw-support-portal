@@ -284,6 +284,7 @@ class YoOhw_Support_Email_Settings {
 	}
 
 	public static function render_fields(): void {
+		$isolated = YoOhw_Support_Settings::uses_isolated_storage();
 		?>
 		<h2><?php esc_html_e( 'Sender', 'yoohw-support-portal' ); ?></h2>
 		<p><?php esc_html_e( 'Used for Support Portal notifications and test messages. Your mail transport may override the sender.', 'yoohw-support-portal' ); ?></p>
@@ -294,27 +295,18 @@ class YoOhw_Support_Email_Settings {
 		?>
 		</table>
 		<h2><?php esc_html_e( 'Topic notifications', 'yoohw-support-portal' ); ?></h2>
-		<?php if ( YoOhw_Support_Settings::uses_isolated_storage() ) : ?>
-			<table class="form-table" role="presentation">
-			<?php self::text_field( 'isolated_email_admin_recipient', __( 'Admin notification recipient', 'yoohw-support-portal' ), get_option( 'admin_email' ), true ); ?>
-			<tr><th scope="row"><?php esc_html_e( 'Notifications', 'yoohw-support-portal' ); ?></th><td>
-			<?php
-			self::checkbox( 'isolated_email_admin', __( 'Notify the administrator when a new topic is published', 'yoohw-support-portal' ) );
-			self::checkbox( 'isolated_email_owner', __( 'Notify the topic owner about new replies', 'yoohw-support-portal' ) );
-			self::checkbox( 'isolated_email_participants', __( 'Notify previous participants about new replies', 'yoohw-support-portal' ) );
-			?>
-			</td></tr></table>
-			<p class="description"><?php esc_html_e( 'Changes apply to new events. Support emails link to the portal without including private message text. Reminders require WordPress posts/comments storage.', 'yoohw-support-portal' ); ?></p>
+		<table class="form-table" role="presentation">
+		<?php self::text_field( $isolated ? 'isolated_email_admin_recipient' : 'email_admin_recipient', __( 'Admin notification recipient', 'yoohw-support-portal' ), get_option( 'admin_email' ), true ); ?>
+		<tr><th scope="row"><?php esc_html_e( 'Notifications', 'yoohw-support-portal' ); ?></th><td>
+		<?php
+		self::checkbox( $isolated ? 'isolated_email_admin' : 'email_notify_admin', __( 'Notify the administrator when a new topic is published', 'yoohw-support-portal' ) );
+		self::checkbox( $isolated ? 'isolated_email_owner' : 'email_notify_author', __( 'Notify the topic owner about new replies', 'yoohw-support-portal' ) );
+		self::checkbox( $isolated ? 'isolated_email_participants' : 'email_notify_reply', __( 'Notify previous participants about new replies', 'yoohw-support-portal' ) );
+		?>
+		</td></tr></table>
+		<?php if ( $isolated ) : ?>
+			<p class="description"><?php esc_html_e( 'Changes apply to new events. These emails link to the portal. Failed sends retry after 15 minutes, up to three times per recipient.', 'yoohw-support-portal' ); ?></p>
 		<?php else : ?>
-			<table class="form-table" role="presentation">
-			<?php self::text_field( 'email_admin_recipient', __( 'Admin notification recipient', 'yoohw-support-portal' ), get_option( 'admin_email' ), true ); ?>
-			<tr><th scope="row"><?php esc_html_e( 'Notifications', 'yoohw-support-portal' ); ?></th><td>
-			<?php
-			self::checkbox( 'email_notify_admin', __( 'Notify the administrator when a new topic is published', 'yoohw-support-portal' ) );
-			self::checkbox( 'email_notify_author', __( 'Notify the topic owner about new replies', 'yoohw-support-portal' ) );
-			self::checkbox( 'email_notify_reply', __( 'Notify previous participants about new replies', 'yoohw-support-portal' ) );
-			?>
-			</td></tr></table>
 			<h3><?php esc_html_e( 'Reminders', 'yoohw-support-portal' ); ?></h3>
 			<table class="form-table" role="presentation">
 			<?php
@@ -322,18 +314,16 @@ class YoOhw_Support_Email_Settings {
 			self::reminder_field( 'close', __( 'Topic closing warning', 'yoohw-support-portal' ), __( 'Hours counted on working days after the latest support reply to warn the topic owner. Must be earlier than auto-resolve. No closing warning is sent while auto-resolve is disabled. Leave empty or enter 0 to disable.', 'yoohw-support-portal' ) );
 			?>
 			</table>
+			<p class="description"><?php
+			$resolve_hours = YoOhw_Support_Settings::auto_resolve_hours();
+			/* translators: %d: Number of hours after the latest support reply before automatic resolution. */
+			echo esc_html( $resolve_hours > 0 ? sprintf( __( 'Topics automatically resolve after %d hours counted on working days following the latest support reply without a customer response.', 'yoohw-support-portal' ), $resolve_hours ) : __( 'Auto-resolve is disabled. The saved closing warning is retained but will not be sent.', 'yoohw-support-portal' ) );
+			?> <a href="<?php echo esc_url( admin_url( 'options-general.php?page=yoohw-support-portal&tab=general#yoohw-auto-resolve-hours' ) ); ?>"><?php esc_html_e( 'Change in General', 'yoohw-support-portal' ); ?></a></p>
+			<p class="description"><?php esc_html_e( 'Disabling email does not disable auto-resolve. Re-enabling a notification applies to new events only; old events are not backfilled. Failed immediate notifications retry after 15 minutes, up to 3 times.', 'yoohw-support-portal' ); ?></p>
 		<?php endif; ?>
-		<?php if ( ! YoOhw_Support_Settings::uses_isolated_storage() ) : ?>
-		<p class="description"><?php
-		$resolve_hours = YoOhw_Support_Settings::auto_resolve_hours();
-		/* translators: %d: Number of hours after the latest support reply before automatic resolution. */
-		echo esc_html( $resolve_hours > 0 ? sprintf( __( 'Topics automatically resolve after %d hours counted on working days following the latest support reply without a customer response.', 'yoohw-support-portal' ), $resolve_hours ) : __( 'Auto-resolve is disabled. The saved closing warning is retained but will not be sent.', 'yoohw-support-portal' ) );
-		?> <a href="<?php echo esc_url( admin_url( 'options-general.php?page=yoohw-support-portal&tab=general#yoohw-auto-resolve-hours' ) ); ?>"><?php esc_html_e( 'Change in General', 'yoohw-support-portal' ); ?></a></p>
-		<?php endif; ?>
-		<p class="description"><?php esc_html_e( 'Disabling email does not disable auto-resolve. Re-enabling a notification applies to new events only; old events are not backfilled. Failed immediate notifications retry after 15 minutes, up to 3 times.', 'yoohw-support-portal' ); ?></p>
 		<h2><?php esc_html_e( 'Email appearance', 'yoohw-support-portal' ); ?></h2>
 		<table class="form-table" role="presentation"><tr><th scope="row"><?php esc_html_e( 'Email template', 'yoohw-support-portal' ); ?></th><td>
-		<?php if ( ! YoOhw_Support_Settings::uses_isolated_storage() ) : ?>
+		<?php if ( ! $isolated ) : ?>
 			<?php self::checkbox( 'email_global_template', __( 'Apply the Support Portal template to all WordPress emails', 'yoohw-support-portal' ) ); ?>
 		<?php endif; ?>
 		<p class="description"><?php esc_html_e( 'The global template applies in WordPress posts/comments mode. Support notifications and sample messages always use the portal template. Topic notification switches do not disable registration or password reset emails.', 'yoohw-support-portal' ); ?></p>
