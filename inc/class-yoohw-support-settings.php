@@ -1058,6 +1058,14 @@ class YoOhw_Support_Settings {
 					<p><?php esc_html_e( 'Support Portal setup is complete. You can fine-tune the portal settings below.', 'yoohw-support-portal' ); ?></p>
 				</div>
 			<?php endif; ?>
+			<?php if ( self::uses_isolated_storage() && YoOhw_Support_Setup_Wizard::STATUS_CATEGORIES === get_option( YoOhw_Support_Setup_Wizard::STATUS_OPTION ) ) : ?>
+				<div class="notice notice-info">
+					<p>
+						<?php esc_html_e( 'Support Portal setup is still in progress.', 'yoohw-support-portal' ); ?>
+						<a href="<?php echo esc_url( YoOhw_Support_Setup_Wizard::url() ); ?>"><?php esc_html_e( 'Return to setup', 'yoohw-support-portal' ); ?></a>
+					</p>
+				</div>
+			<?php endif; ?>
 			<nav class="nav-tab-wrapper" aria-label="<?php esc_attr_e( 'Support Portal settings', 'yoohw-support-portal' ); ?>">
 				<?php foreach ( [ 'general' => __( 'General', 'yoohw-support-portal' ), 'emails' => __( 'Emails', 'yoohw-support-portal' ) ] as $key => $label ) : ?>
 					<a class="nav-tab<?php echo $tab === $key ? ' nav-tab-active' : ''; ?>" <?php echo $tab === $key ? 'aria-current="page"' : ''; ?> href="<?php echo esc_url( add_query_arg( [ 'page' => 'yoohw-support-portal', 'tab' => $key ], admin_url( 'options-general.php' ) ) ); ?>"><?php echo esc_html( $label ); ?></a>
