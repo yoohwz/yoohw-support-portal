@@ -75,7 +75,7 @@ Topic details and replies open in the dedicated portal. See the FAQ for theme se
 == Installation ==
 
 1. Install Support Portal from Plugins > Add New, or upload the plugin ZIP, then activate it.
-2. Open **Plugins > Installed Plugins > Support Portal > Run setup**. Review the URL check and choose a storage mode. If you choose isolated storage, add an available support category with an access method to finish setup.
+2. Open **Plugins > Installed Plugins > Support Portal > Run setup**. Review any URL conflicts shown for each mode and choose a storage mode. If you choose isolated storage, the next step links to Support Portal settings and to the category editor. Add an available support category with an access method to finish setup.
 3. Open Settings > Support Portal > General to configure appearance, support features, and topic lifecycle settings.
 4. Review the Emails tab and verify that your hosting supports private attachment storage if you need uploads.
 5. Create or assign customer and staff accounts. Configure support capabilities and category access as needed.
@@ -196,6 +196,7 @@ Third-party components and their license notices are documented in `third-party-
 = 1.2.0 =
 Release date: Dec 13, 2026
 
+* Choose a storage mode in the setup wizard with URL conflict warnings for each option. In isolated mode, the wizard guides you through creating the first support category and links to portal settings. You can resume setup later and review sample content individually.
 * Manage isolated conversations in wp-admin under Support topics. Search and filter topics, edit them or use Quick Edit, resolve or reopen in bulk, and read, write, edit, or moderate replies in the conversation timeline. Topics and replies can be moved to Trash and restored.
 * Set up dedicated support categories in isolated mode. Choose an access code or WordPress user roles and apply parent-category rules to child categories. Existing topic assignments are retained. Post categories show Support Portal access fields in WordPress posts/comments mode.
 * Send optional isolated-topic and reply notifications with private conversation links. Failed deliveries can retry, and successful sends are tracked to avoid duplicates.

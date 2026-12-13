@@ -3,6 +3,7 @@
 = 1.2.0 =
 Release date: Dec 13, 2026
 
+* Choose a storage mode in the setup wizard with URL conflict warnings for each option. In isolated mode, the wizard guides you through creating the first support category and links to portal settings. You can resume setup later and review sample content individually.
 * Manage isolated conversations in wp-admin under Support topics. Search and filter topics, edit them or use Quick Edit, resolve or reopen in bulk, and read, write, edit, or moderate replies in the conversation timeline. Topics and replies can be moved to Trash and restored.
 * Set up dedicated support categories in isolated mode. Choose an access code or WordPress user roles and apply parent-category rules to child categories. Existing topic assignments are retained. Post categories show Support Portal access fields in WordPress posts/comments mode.
 * Send optional isolated-topic and reply notifications with private conversation links. Failed deliveries can retry, and successful sends are tracked to avoid duplicates.
