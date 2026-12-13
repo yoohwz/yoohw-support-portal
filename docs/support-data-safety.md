@@ -33,6 +33,8 @@ Switching the configured mode must not implicitly migrate, merge, rewrite or del
 
 Schema/upgrade changes are CONTROLLED. Preserve existing data on failed or partial upgrade paths and avoid creating destructive cleanup as a side effect of ordinary activation/configuration.
 
+Isolated reply moderation adds an approved, pending, or spam state independent of Trash. Portal conversations and counts include approved replies on active topics only. A rollback after using moderation must still enforce this rule. Keep the isolated portal unavailable if recovery temporarily requires a build that predates schema version 4.
+
 ## Protected attachments
 
 - Support attachments must remain private from unauthorized direct access.

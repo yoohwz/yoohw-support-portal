@@ -1385,6 +1385,16 @@
 	font-size: 28px;
 }
 
+.yoohw-conversation-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+
+#latest-reply {
+	scroll-margin-top: 90px;
+}
+
 .yoohw-conversation-heading .yoohw-kicker {
 	margin-bottom: 5px;
 }

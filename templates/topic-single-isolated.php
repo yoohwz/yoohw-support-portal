@@ -13,6 +13,7 @@ $author_url  = ( $author && current_user_can( YoOhw_Support_Capabilities::VIEW_C
 	: '';
 $path        = YoOhw_Support_Controller::isolated_category_path( (int) $topic['category_id'] );
 $labels      = YoOhw_Support_Settings::reply_side_labels();
+$latest_key  = array_key_last( $replies );
 ?>
 <?php // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only success message flag after a protected create action. ?>
 <?php if ( ! empty( $_GET['created'] ) ) : ?>
@@ -57,12 +58,17 @@ $labels      = YoOhw_Support_Settings::reply_side_labels();
 <section class="yoohw-replies" id="reply-list" aria-label="<?php esc_attr_e( 'Replies', 'yoohw-support-portal' ); ?>">
 	<div class="yoohw-conversation-heading">
 		<div><p class="yoohw-kicker"><?php esc_html_e( 'Conversation', 'yoohw-support-portal' ); ?></p><h2><?php /* translators: %d: Number of replies. */ printf( esc_html( _n( '%d reply', '%d replies', count( $replies ), 'yoohw-support-portal' ) ), absint( count( $replies ) ) ); ?></h2></div>
-		<a class="yoohw-button yoohw-button-secondary" href="<?php echo esc_url( YoOhw_Support_Router::url( 'topics' ) ); ?>"><?php YoOhw_Support_Icons::output( 'chevron-left' ); ?> <?php esc_html_e( 'All topics', 'yoohw-support-portal' ); ?></a>
+		<div class="yoohw-conversation-actions">
+			<?php if ( null !== $latest_key ) : ?>
+				<a class="yoohw-button yoohw-button-secondary" href="#latest-reply"><?php YoOhw_Support_Icons::output( 'arrow-down' ); ?> <?php esc_html_e( 'Latest reply', 'yoohw-support-portal' ); ?></a>
+			<?php endif; ?>
+			<a class="yoohw-button yoohw-button-secondary" href="<?php echo esc_url( YoOhw_Support_Router::url( 'topics' ) ); ?>"><?php YoOhw_Support_Icons::output( 'chevron-left' ); ?> <?php esc_html_e( 'All topics', 'yoohw-support-portal' ); ?></a>
+		</div>
 	</div>
 	<?php if ( ! empty( $replies ) ) : ?>
 		<?php echo YoOhw_Support_Controller::render_template( 'reply-history' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Shared template escapes its output. ?>
 		<div class="yoohw-reply-list" id="yoohw-reply-list">
-			<?php foreach ( $replies as $reply ) : ?>
+			<?php foreach ( $replies as $key => $reply ) : ?>
 				<?php
 				$reply_author  = get_userdata( (int) $reply['author_id'] );
 				$reply_name    = $reply_author ? $reply_author->display_name : __( 'Unknown user', 'yoohw-support-portal' );
@@ -81,7 +87,7 @@ $labels      = YoOhw_Support_Settings::reply_side_labels();
 						</div>
 					</div>
 					<div class="yoohw-reply-bubble">
-						<header class="yoohw-reply-header"><div class="yoohw-reply-author"><strong><?php echo esc_html( $reply_name ); ?></strong><span class="yoohw-reply-date"><?php YoOhw_Support_Date_Time::output( $reply['created_at'], true ); ?></span></div><span class="yoohw-reply-side"><?php echo esc_html( $is_support ? $labels['support'] : $labels['customer'] ); ?></span></header>
+						<header class="yoohw-reply-header"<?php if ( $key === $latest_key ) : ?> id="latest-reply"<?php endif; ?>><div class="yoohw-reply-author"><strong><?php echo esc_html( $reply_name ); ?></strong><span class="yoohw-reply-date"><?php YoOhw_Support_Date_Time::output( $reply['created_at'], true ); ?></span></div><span class="yoohw-reply-side"><?php echo esc_html( $is_support ? $labels['support'] : $labels['customer'] ); ?></span></header>
 						<div class="yoohw-reply-content"><?php echo apply_filters( 'the_content', $reply['content'] ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped,WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Core content filter produces display HTML. ?></div>
 					</div>
 				</article>
