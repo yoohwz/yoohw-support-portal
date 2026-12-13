@@ -250,13 +250,7 @@ class YoOhw_Support_Topics_List_Table extends WP_List_Table {
 			case 'category':
 				return esc_html( implode( ' / ', YoOhw_Support_Controller::isolated_category_path( $item['category_id'] ) ) );
 			case 'status':
-				$status = empty( $item['trashed_at'] ) ? $item['status'] : 'trash';
-				$labels = $this->statuses + [ 'trash' => __( 'Trash', 'yoohw-support-portal' ) ];
-				return sprintf(
-					'<span class="yoohw-topic-status %1$s">%2$s</span>',
-					esc_attr( isset( $labels[ $status ] ) ? 'is-' . $status : '' ),
-					esc_html( $labels[ $status ] ?? $status )
-				);
+				return YoOhw_Support_Admin_Topics::status_badge( empty( $item['trashed_at'] ) ? $item['status'] : 'trash' );
 			case 'created':
 				return YoOhw_Support_Date_Time::html( $item['created_at'] );
 		}

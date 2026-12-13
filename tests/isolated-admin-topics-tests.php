@@ -181,7 +181,8 @@ try {
 	$assert( 303 === $code && $special_search === ( $read_params['s'] ?? '' ) && 'open' === ( $read_params['topic_status'] ?? '' ) && ! isset( $read_params['_wpnonce'] ) && ! isset( $read_params['paged'] ), 'Search redirects to a clean URL with the active view and literal punctuation.' );
 	[ $code, $destination ] = $bulk( [ 's' => $special_search, 'search_topics' => 'Search topics', 'paged' => '3', 'current_paged' => '2' ] );
 	$assert( 303 === $code && str_contains( $destination, 'paged=3' ), 'Submitting an edited page number keeps the target page.' );
-	$assert( str_contains( $read( [ 'topic_id' => (string) $topics[0] ] ), 'No replies yet.' ), 'A topic can be read before receiving any replies.' );
+	$empty_detail = $read( [ 'topic_id' => (string) $topics[0] ] );
+	$assert( str_contains( $empty_detail, 'yoohw-topic-reply-count">(0)' ) && str_contains( $empty_detail, 'No replies yet.' ) && ! str_contains( $empty_detail, 'yoohw-topic-timeline' ), 'A topic without replies shows a count and empty state without a timeline.' );
 
 	add_shortcode( 'ysp_admin_test', static function (): string { return 'unexpected shortcode execution'; } );
 	foreach (
@@ -197,6 +198,7 @@ try {
 	$detail       = $read( $detail_query );
 	$topic        = YoOhw_Support_Database::get_topic_by_id( $topics[0] );
 	$assert( str_contains( $detail, '<strong>Original message</strong>' ) && str_contains( $detail, $token . '-owner' ), 'Original content and sender are shown.' );
+	$assert( str_contains( $detail, 'yoohw-topic-status is-resolved">Resolved' ) && str_contains( $detail, 'yoohw-topic-reply-count">(2)' ) && str_contains( $detail, 'yoohw-topic-timeline' ), 'Detail displays its status and the visible reply count above the timeline.' );
 	$first  = strpos( $detail, '<strong>First reply</strong>' );
 	$second = strpos( $detail, 'Second reply' );
 	$assert( false !== $first && false !== $second && $first < $second && ! str_contains( $detail, 'Reply from a different topic' ), 'Show every reply in order for the selected topic only.' );
@@ -267,7 +269,8 @@ try {
 	[ $code, $destination ] = $bulk( $reply_action );
 	$assert( 303 === $code && str_contains( $destination, 'yoohw_bulk_count=1' ) && str_contains( $destination, 'topic_id=' . $topics[0] ), 'A reply is trashed and redirects to its topic.' );
 	$assert( 1 === YoOhw_Support_Database::count_replies( $topics[0] ) && 2 === count( YoOhw_Support_Database::get_replies( $topics[0], true ) ), 'Portal replies exclude Trash while staff can restore them.' );
-	$assert( str_contains( $read( [ 'topic_id' => (string) $topics[0] ] ), 'This reply is in Trash.' ), 'Manager detail identifies a trashed reply.' );
+	$trashed_reply_detail = $read( [ 'topic_id' => (string) $topics[0] ] );
+	$assert( str_contains( $trashed_reply_detail, 'yoohw-topic-status is-trash">Trash' ) && str_contains( $trashed_reply_detail, 'yoohw-topic-reply-count">(2)' ), 'Manager detail identifies a trashed reply and includes it in the visible count.' );
 
 	$trash_request = array_merge( $request, [ 'action' => 'trash', 'topic_ids' => [ (string) $topics[0], (string) $topics[2] ] ] );
 	$before_counts = YoOhw_Support_Database::topic_status_counts( true );
