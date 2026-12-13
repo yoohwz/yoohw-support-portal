@@ -37,7 +37,7 @@ Isolated reply moderation adds an approved, pending, or spam state independent o
 
 Isolated lifecycle actions use the latest approved, non-trashed reply on an active topic. A manual reopen establishes a reply watermark, so older activity, including a reply later restored from Trash or moderation, cannot close a reopened topic. Keep the parent-row synchronization between reply creation and automatic resolution. The automatic close also compares the saved policy in the same database statement. If recovering with an earlier build, leave isolated lifecycle automation disabled until topics reopened during the rollback have been reviewed.
 
-Reminders carry a generic portal link and no conversation text. A closing warning goes only to the current owner, and a follow-up uses the configured isolated admin mailbox. Store the per-reply reminder claim before transport. A known failure may release its own claim for retry. Preserve claims for accepted or uncertain sends.
+Reminders carry a generic portal link and no conversation text. A closing warning goes only to the current owner, and a follow-up uses the configured isolated admin mailbox. A reply can receive a reminder only under the policy generation active when it was created. Claim that generation before transport. A known failure may restore the generation by releasing its own claim for retry. Preserve claims for accepted or uncertain sends.
 
 ## Protected attachments
 

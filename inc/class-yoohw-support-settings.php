@@ -799,6 +799,7 @@ class YoOhw_Support_Settings {
 				</label>
 			<?php endforeach; ?>
 		</fieldset>
+		<p class="description"><?php esc_html_e( 'After switching storage modes, configure Working days and lifecycle automation for the selected mode.', 'yoohw-support-portal' ); ?></p>
 		<?php
 	}
 

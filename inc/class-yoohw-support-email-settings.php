@@ -39,7 +39,7 @@ class YoOhw_Support_Email_Settings {
 			'isolated_email_generation'   => [],
 			'isolated_email_followup_hours' => 0,
 			'isolated_email_close_hours'    => 0,
-			'isolated_reminder_after'       => [],
+			'isolated_reminder_generation'  => [],
 		];
 	}
 
@@ -212,26 +212,20 @@ class YoOhw_Support_Email_Settings {
 				}
 			}
 		}
-		$value['isolated_reminder_after'] = $old['isolated_reminder_after'];
+		$reminders = [];
 		if ( YoOhw_Support_Settings::STORAGE_ISOLATED === $new_mode ) {
 			$enabled = static function ( array $policy, string $type ): bool {
 				$hours = (int) ( $policy[ 'isolated_email_' . $type . '_hours' ] ?? 0 );
 				return $hours > 0 && ( 'close' !== $type || (int) ( $policy['isolated_auto_resolve_hours'] ?? 0 ) > $hours );
 			};
 			foreach ( [ 'followup', 'close' ] as $type ) {
-				if ( ! $enabled( $value, $type ) || ( $new_mode === $previous_mode && $enabled( $old, $type ) ) ) {
-					continue;
-				}
-				$last = YoOhw_Support_Database::last_reply_id();
-				if ( null === $last ) {
-					$key = 'isolated_email_' . $type . '_hours';
-					$value[ $key ] = 0;
-					add_settings_error( 'yoohw_support_portal', $key, __( 'The reminder could not be enabled. Please try saving again.', 'yoohw-support-portal' ) );
-				} else {
-					$value['isolated_reminder_after'][ $type ] = $last;
+				if ( $enabled( $value, $type ) ) {
+					$previous = $old['isolated_reminder_generation'][ $type ] ?? '';
+					$reminders[ $type ] = $previous && $new_mode === $previous_mode && $enabled( $old, $type ) ? $previous : wp_generate_uuid4();
 				}
 			}
 		}
+		$value['isolated_reminder_generation'] = $reminders;
 
 		return $value;
 	}

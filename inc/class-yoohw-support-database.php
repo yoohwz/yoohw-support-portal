@@ -295,11 +295,14 @@ class YoOhw_Support_Database {
 		$topics  = esc_sql( self::topics_table() );
 		$replies = esc_sql( self::replies_table() );
 		[ $due, $mail ] = YoOhw_Support_Email_Settings::new_isolated_event( true );
+		// A reply participates only in the reminder policies active at creation.
+		$reminders = YoOhw_Support_Email_Settings::isolated_settings()['isolated_reminder_generation'];
 		// Keep a parent-row read lock through insertion, including at READ COMMITTED.
 		$insert  = $wpdb->query(
 			$wpdb->prepare(
-				"INSERT INTO {$replies} (topic_id, author_id, content, attachment_ids, created_at, updated_at, mail_due, mail_state)
-				SELECT id, %d, %s, %s, %s, %s, NULLIF(%d, 0), NULLIF(%s, '') FROM {$topics} WHERE id = %d AND status = 'open' AND trashed_at IS NULL LOCK IN SHARE MODE",
+				"INSERT INTO {$replies} (topic_id, author_id, content, attachment_ids, created_at, updated_at, mail_due, mail_state,
+					lifecycle_followup_claim, lifecycle_close_claim)
+				SELECT id, %d, %s, %s, %s, %s, NULLIF(%d, 0), NULLIF(%s, ''), NULLIF(%s, ''), NULLIF(%s, '') FROM {$topics} WHERE id = %d AND status = 'open' AND trashed_at IS NULL LOCK IN SHARE MODE",
 				absint( $data['author_id'] ?? 0 ),
 				wp_kses_post( (string) ( $data['content'] ?? '' ) ),
 				wp_json_encode( [] ),
@@ -307,6 +310,8 @@ class YoOhw_Support_Database {
 				$now,
 				(int) $due,
 				(string) $mail,
+				$reminders['followup'] ?? '',
+				$reminders['close'] ?? '',
 				absint( $data['topic_id'] ?? 0 )
 			)
 		);
@@ -316,20 +321,6 @@ class YoOhw_Support_Database {
 		}
 
 		return (int) $wpdb->insert_id;
-	}
-
-	public static function last_reply_id(): ?int {
-		global $wpdb;
-		$table = esc_sql( self::replies_table() );
-		$exists = $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( self::replies_table() ) ) );
-		if ( $wpdb->last_error ) {
-			return null;
-		}
-		if ( ! $exists ) {
-			return 0;
-		}
-		$last = $wpdb->get_var( "SELECT MAX(id) FROM {$table}" );
-		return $wpdb->last_error ? null : (int) $last;
 	}
 
 	/** Use a frozen upper ID so a busy site still finishes each sweep. */
@@ -385,7 +376,7 @@ class YoOhw_Support_Database {
 	 * Claim a reminder or resolve only while the candidate is still live.
 	 * Keep the parent first so its lock orders the close against reply insertion.
 	 */
-	public static function apply_lifecycle( int $topic_id, array $reply, string $action, string $value, string $settings_snapshot ): bool {
+	public static function apply_lifecycle( int $topic_id, array $reply, string $action, string $value, string $settings_snapshot, string $generation = '' ): bool {
 		global $wpdb;
 		$topics  = esc_sql( self::topics_table() );
 		$replies = esc_sql( self::replies_table() );
@@ -393,11 +384,13 @@ class YoOhw_Support_Database {
 			$set = "t.status = 'resolved', t.updated_at = %s";
 			$unclaimed = '';
 		} else {
+			if ( '' === $generation || ! in_array( $action, [ 'followup', 'close' ], true ) ) {
+				return false;
+			}
 			$column = 'followup' === $action ? 'lifecycle_followup_claim' : 'lifecycle_close_claim';
 			$set = "r.{$column} = %s";
-			$unclaimed = "AND r.{$column} IS NULL";
+			$unclaimed = "AND r.{$column} = %s";
 		}
-		// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- All SQL fragments use fixed identifiers and parameterized values.
 		$sql = "UPDATE {$topics} AS t
 			STRAIGHT_JOIN {$wpdb->options} AS policy ON policy.option_name = %s AND BINARY policy.option_value = %s
 			STRAIGHT_JOIN {$replies} AS r ON r.topic_id = t.id AND r.id = %d
@@ -407,9 +400,7 @@ class YoOhw_Support_Database {
 			WHERE t.id = %d AND t.author_id = %d AND t.status = 'open' AND t.trashed_at IS NULL
 				AND r.created_at = %s AND r.author_id = %d AND r.id > t.lifecycle_after_reply
 				AND r.moderation_status = 'approved' AND r.trashed_at IS NULL AND newer.id IS NULL {$unclaimed}";
-		// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- Values are prepared and identifiers come from the fixed query above.
-		return 1 === $wpdb->query( $wpdb->prepare(
-			$sql,
+		$args = [
 			YoOhw_Support_Settings::OPTION_NAME,
 			$settings_snapshot,
 			$reply['id'],
@@ -417,16 +408,21 @@ class YoOhw_Support_Database {
 			$topic_id,
 			$reply['owner_id'],
 			$reply['created_at'],
-			$reply['actor_id']
-		) );
+			$reply['actor_id'],
+		];
+		if ( $unclaimed ) {
+			$args[] = $generation;
+		}
+		// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Identifiers come from the fixed query above.
+		return 1 === $wpdb->query( $wpdb->prepare( $sql, $args ) );
 	}
 
-	public static function release_lifecycle_claim( int $topic_id, int $reply_id, string $type, string $token ): void {
+	public static function release_lifecycle_claim( int $topic_id, int $reply_id, string $type, string $token, string $generation ): void {
 		global $wpdb;
 		$column = 'followup' === $type ? 'lifecycle_followup_claim' : 'lifecycle_close_claim';
 		$table  = esc_sql( self::replies_table() );
 		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- The column is a fixed identifier and the table is escaped.
-		$wpdb->query( $wpdb->prepare( "UPDATE {$table} SET {$column} = NULL WHERE topic_id = %d AND id = %d AND {$column} = %s", $topic_id, $reply_id, $token ) );
+		$wpdb->query( $wpdb->prepare( "UPDATE {$table} SET {$column} = %s WHERE topic_id = %d AND id = %d AND {$column} = %s", $generation, $topic_id, $reply_id, $token ) );
 	}
 
 	public static function due_mail_events( bool $reply, int $limit ): array {

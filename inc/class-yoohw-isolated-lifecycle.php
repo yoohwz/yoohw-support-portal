@@ -89,20 +89,17 @@ class YoOhw_Isolated_Lifecycle extends YoOhw_Support_Email_Template {
 		if ( ! $user ) {
 			return '';
 		}
-		$staff = $actor !== (int) $reply['owner_id']
-			&& user_can( $user, YoOhw_Support_Capabilities::VIEW_ALL_TOPICS )
-			&& user_can( $user, YoOhw_Support_Capabilities::MANAGE_TOPICS );
-		if ( $staff && ! $staff_due ) {
+		$customer = $actor === (int) $reply['owner_id'];
+		if ( ! $customer && ( ! $staff_due || ! user_can( $user, YoOhw_Support_Capabilities::VIEW_ALL_TOPICS )
+			|| ! user_can( $user, YoOhw_Support_Capabilities::MANAGE_TOPICS ) ) ) {
 			return '';
 		}
-		if ( $staff && $elapsed >= $resolve ) {
+		if ( ! $customer && $elapsed >= $resolve ) {
 			return 'resolve';
 		}
-		$type = $staff ? 'close' : 'followup';
-		$hours = $staff ? $warning : $followup;
-		return $hours > 0 && ( ! $staff || $hours < $resolve )
-			&& $elapsed >= $hours
-			&& (int) $reply['id'] > (int) ( $settings['isolated_reminder_after'][ $type ] ?? 0 ) ? $type : '';
+		$type = $customer ? 'followup' : 'close';
+		$hours = $customer ? $followup : $warning;
+		return $hours > 0 && ( $customer || $hours < $resolve ) && $elapsed >= $hours ? $type : '';
 	}
 
 	private static function process_topic( int $topic_id, bool $can_resolve ): void {
@@ -128,12 +125,14 @@ class YoOhw_Isolated_Lifecycle extends YoOhw_Support_Email_Template {
 			YoOhw_Support_Database::apply_lifecycle( $topic_id, $reply, $type, current_time( 'mysql', true ), $snapshot );
 			return;
 		}
-		if ( $reply[ 'lifecycle_' . $type . '_claim' ] ) {
+		$generation = $settings['isolated_reminder_generation'][ $type ] ?? '';
+		$column = 'lifecycle_' . $type . '_claim';
+		if ( ! $generation || $reply[ $column ] !== $generation ) {
 			return;
 		}
 
 		$token = wp_generate_uuid4();
-		if ( ! YoOhw_Support_Database::apply_lifecycle( $topic_id, $reply, $type, $token, $snapshot ) ) {
+		if ( ! YoOhw_Support_Database::apply_lifecycle( $topic_id, $reply, $type, $token, $snapshot, $generation ) ) {
 			return;
 		}
 
@@ -149,7 +148,8 @@ class YoOhw_Isolated_Lifecycle extends YoOhw_Support_Email_Template {
 		$current = YoOhw_Support_Database::lifecycle_latest( $topic_id );
 		$settings = YoOhw_Support_Email_Settings::isolated_settings( true );
 		if ( $current && $current['id'] === $reply['id'] && $current['owner_id'] === $reply['owner_id']
-			&& $current[ 'lifecycle_' . $type . '_claim' ] === $token && self::action( $current, $settings, $can_resolve ) === $type ) {
+			&& $current[ $column ] === $token && $generation === ( $settings['isolated_reminder_generation'][ $type ] ?? '' )
+			&& self::action( $current, $settings, $can_resolve ) === $type ) {
 			$address = self::recipient( $type, $current, $settings );
 			if ( is_email( $address ) ) {
 				try {
@@ -162,7 +162,7 @@ class YoOhw_Isolated_Lifecycle extends YoOhw_Support_Email_Template {
 				}
 			}
 		}
-		YoOhw_Support_Database::release_lifecycle_claim( $topic_id, (int) $reply['id'], $type, $token );
+		YoOhw_Support_Database::release_lifecycle_claim( $topic_id, (int) $reply['id'], $type, $token, $generation );
 	}
 
 	private static function recipient( string $type, array $reply, array $settings ): string {

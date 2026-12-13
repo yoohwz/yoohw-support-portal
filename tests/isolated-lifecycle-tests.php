@@ -58,8 +58,11 @@ $settings = array_merge( $saved, [
 	'isolated_email_followup_hours' => 0,
 	'isolated_email_close_hours' => 0,
 ] );
-$save = static function ( array $changes ) use ( &$settings, $wpdb, $option ): void {
+$save = static function ( array $changes, ?callable $before_write = null ) use ( &$settings, $wpdb, $option ): void {
 	$settings = YoOhw_Support_Email_Settings::prepare_update( array_merge( $settings, $changes ), $settings );
+	if ( $before_write ) {
+		$before_write();
+	}
 	if ( false === $wpdb->update( $wpdb->options, [ 'option_value' => maybe_serialize( $settings ) ], [ 'option_name' => $option ] ) ) {
 		throw new RuntimeException( $wpdb->last_error );
 	}
@@ -90,25 +93,33 @@ try {
 	$wpdb->query( "UPDATE {$topics} SET trashed_at = '2000-01-01 00:00:00' WHERE trashed_at IS NULL" );
 	$save( [] );
 	$users = [];
-	foreach ( [ 'owner', 'staff', 'revoked' ] as $role ) {
+	foreach ( [ 'owner', 'staff', 'revoked_manage', 'revoked_view' ] as $role ) {
 		$users[ $role ] = wp_insert_user( [ 'user_login' => "$prefix-$role", 'user_pass' => wp_generate_password(), 'user_email' => "$prefix-$role@example.invalid", 'role' => 'subscriber' ] );
 		$assert( is_int( $users[ $role ] ), 'Create synthetic user.' );
-		if ( 'owner' !== $role ) {
-			$user = new WP_User( $users[ $role ] );
-			$user->add_cap( YoOhw_Support_Capabilities::VIEW_ALL_TOPICS );
-			$user->add_cap( YoOhw_Support_Capabilities::MANAGE_TOPICS );
-		}
+		$user = new WP_User( $users[ $role ] );
+		$user->add_cap( YoOhw_Support_Capabilities::VIEW_ALL_TOPICS );
+		$user->add_cap( YoOhw_Support_Capabilities::MANAGE_TOPICS );
 	}
 	$owner = $users['owner'];
 	$staff = $users['staff'];
 	$old = $topic( $owner );
-	$old_reply = $reply( $old, $owner, 2 );
+	$reply( $old, $owner, 2 );
 	$run();
 	$assert( [] === $mail && 'open' === $status( $old ), 'Disabled settings have no lifecycle effects.' );
-	$save( [ 'isolated_email_followup_hours' => 1, 'isolated_email_close_hours' => 2 ] );
-	$assert( $old_reply === $settings['isolated_reminder_after']['followup'], 'Enable establishes a cutoff.' );
-	$save( [ 'isolated_auto_resolve_hours' => 4 ] );
-	$assert( $old_reply === $settings['isolated_reminder_after']['close'], 'Enabling auto-resolve establishes a cutoff for an existing warning.' );
+	$transition = $topic( $owner );
+	$save( [ 'isolated_email_followup_hours' => 1, 'isolated_email_close_hours' => 2 ], static function () use ( $reply, $transition, $owner ): void {
+		$reply( $transition, $owner, 2 );
+	} );
+	$transition_reply = YoOhw_Support_Database::lifecycle_latest( $transition );
+	$assert( ! empty( $settings['isolated_reminder_generation']['followup'] )
+		&& $transition_reply && null === $transition_reply['lifecycle_followup_claim'], 'A reply written before enable is saved does not get a generation.' );
+	$warning_transition = $topic( $owner );
+	$save( [ 'isolated_auto_resolve_hours' => 4 ], static function () use ( $reply, $warning_transition, $staff ): void {
+		$reply( $warning_transition, $staff, 3 );
+	} );
+	$transition_reply = YoOhw_Support_Database::lifecycle_latest( $warning_transition );
+	$assert( ! empty( $settings['isolated_reminder_generation']['close'] )
+		&& $transition_reply && null === $transition_reply['lifecycle_close_claim'], 'Saving auto-resolve only enables closing warnings for replies created under the new policy.' );
 	$clean = YoOhw_Support_Settings::sanitize( [ '_tab' => 'general', 'isolated_working_days' => [ '', '6', '0', '6' ], 'isolated_show_working_days' => '1', 'working_days' => [ 5 ] ] );
 	$assert( [ 0, 6 ] === $clean['isolated_working_days'] && '1' === $clean['isolated_show_working_days'] && [ 1, 3 ] === $clean['working_days'], 'General validates isolated weekdays separately.' );
 	$clean = YoOhw_Support_Settings::sanitize( [ '_tab' => 'emails', 'isolated_email_close_hours' => 4 ] );
@@ -130,9 +141,12 @@ try {
 	$reply_in_trash = $reply( $guarded, $staff, 6 );
 	YoOhw_Support_Database::update_reply_trash( $guarded, $reply_in_trash, true );
 	$latest_customer = $reply( $guarded, $owner, 0 );
-	$revoked = $topic( $owner );
-	$reply( $revoked, $users['revoked'], 8 );
-	( new WP_User( $users['revoked'] ) )->remove_cap( YoOhw_Support_Capabilities::MANAGE_TOPICS );
+	$revoked_manage = $topic( $owner );
+	$reply( $revoked_manage, $users['revoked_manage'], 8 );
+	( new WP_User( $users['revoked_manage'] ) )->remove_cap( YoOhw_Support_Capabilities::MANAGE_TOPICS );
+	$revoked_view = $topic( $owner );
+	$reply( $revoked_view, $users['revoked_view'], 8 );
+	( new WP_User( $users['revoked_view'] ) )->remove_cap( YoOhw_Support_Capabilities::VIEW_ALL_TOPICS );
 
 	$today = (int) wp_date( 'w' );
 	$save( [ 'isolated_working_days' => array_values( array_diff( range( 0, 6 ), [ $today ] ) ) ] );
@@ -140,14 +154,14 @@ try {
 	$assert( [] === $mail && 'open' === $status( $expired ), 'Days off pause both transport and auto-resolve.' );
 	$save( [ 'isolated_working_days' => range( 0, 6 ) ] );
 	$run();
-	$assert( [ "$prefix-team@example.invalid", "$prefix-owner@example.invalid", "$prefix-team@example.invalid" ] === array_column( $mail, 'to' ), 'Only eligible latest replies mail the correct recipient. A late warning is skipped and a revoked staff reply does not count as staff.' );
+	$assert( [ "$prefix-team@example.invalid", "$prefix-owner@example.invalid" ] === array_column( $mail, 'to' ), 'The owner counts as customer even with staff capabilities. Revoked staff replies and late warnings send nothing.' );
 	foreach ( $mail as $message ) {
 		$assert( strpos( $message['message'], '/support/topics/' ) !== false && strpos( $message['message'] . $message['subject'], 'private-fixture' ) === false, 'Reminders carry a generic portal URL and no conversation data.' );
 	}
-	$assert( 'resolved' === $status( $expired ) && 'open' === $status( $guarded ) && 'open' === $status( $trashed ) && 'open' === $status( $revoked ), 'Only eligible active staff conversations resolve.' );
+	$assert( 'resolved' === $status( $expired ) && 'open' === $status( $guarded ) && 'open' === $status( $trashed ) && 'open' === $status( $revoked_manage ) && 'open' === $status( $revoked_view ), 'Only eligible active staff conversations resolve.' );
 	$assert( is_wp_error( YoOhw_Support_Database::create_reply( [ 'topic_id' => $expired, 'author_id' => $owner ] ) ), 'A resolved topic rejects new replies.' );
 	$run();
-	$assert( 3 === count( $mail ), 'Successful reminders are deduped across repeated and nested runs.' );
+	$assert( 2 === count( $mail ), 'Successful reminders are deduped across repeated and nested runs.' );
 
 	$stale = $topic( $owner );
 	$reply( $stale, $staff, 8 );
@@ -192,12 +206,31 @@ try {
 
 	$fresh = $topic( $owner );
 	$reply( $fresh, $staff, 6 );
+	$previous_mode = $topic( $owner );
+	$reply( $previous_mode, $owner, 2 );
 	$save( [ 'dedicated_portal_mode' => 'wordpress' ] );
 	$run();
 	$assert( 'open' === $status( $fresh ) && 3 === count( $mail ), 'A stale isolated worker is inert in native mode.' );
 	$save( [ 'dedicated_portal_mode' => 'isolated' ] );
 	$run();
 	$assert( 'resolved' === $status( $fresh ) && 3 === count( $mail ), 'Returning to isolated mode can resolve old topics and does not backfill reminders.' );
+
+	$interrupted = $topic( $owner );
+	$reply( $interrupted, $staff, 3 );
+	$lookups = 0;
+	$interrupt = static function ( string $sql ) use ( &$lookups, $interrupted, $reply, $owner ): string {
+		if ( false !== strpos( $sql, 'SELECT t.author_id AS owner_id' ) && false !== strpos( $sql, "WHERE t.id = {$interrupted} " ) && 2 === ++$lookups ) {
+			$reply( $interrupted, $owner );
+		}
+		return $sql;
+	};
+	add_filter( 'query', $interrupt );
+	try {
+		$run();
+	} finally {
+		remove_filter( 'query', $interrupt );
+	}
+	$assert( 2 === $lookups && 3 === count( $mail ) && 'open' === $status( $interrupted ), 'A reply published after the claim cancels the stale closing warning.' );
 
 	$save( [ 'isolated_show_working_days' => '1', 'isolated_working_days' => [ 1, 3 ] ] );
 	wp_set_current_user( $staff );
