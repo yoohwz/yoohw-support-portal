@@ -214,6 +214,7 @@ class YoOhw_Support_Setup_Wizard {
 					<?php elseif ( ! $ready ) : ?>
 						<p><?php esc_html_e( 'Ask a team member who manages support categories to finish this step.', 'yoohw-support-portal' ); ?></p>
 					<?php endif; ?>
+					<a class="button button-secondary" href="<?php echo esc_url( admin_url( 'options-general.php?page=yoohw-support-portal' ) ); ?>"><?php esc_html_e( 'Open Support Portal settings', 'yoohw-support-portal' ); ?></a>
 					<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
 						<input type="hidden" name="action" value="<?php echo esc_attr( self::ACTION_COMPLETE ); ?>">
 						<input type="hidden" name="setup_step" value="categories">
