@@ -708,14 +708,12 @@ class YoOhw_Support_Site_Check {
 			] );
 			foreach ( $posts as $post ) {
 				$urls = [ get_permalink( $post ) ];
-				$slug = '';
 				if ( 'page' === $post->post_type ) {
-					$slug   = $post->post_name;
 					$urls[] = home_url( '/' . get_page_uri( $post ) . '/' );
 				}
 				foreach ( array_filter( array_unique( $urls ) ) as $url ) {
 					foreach ( $modes as $mode ) {
-						if ( YoOhw_Support_Router::reserves_content_url( $url, $mode, $slug ) ) {
+						if ( YoOhw_Support_Router::reserves_content_url( $url, $mode, $post ) ) {
 							$conflicts[ $mode ][] = wp_parse_url( $url, PHP_URL_PATH );
 						}
 					}

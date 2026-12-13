@@ -57,7 +57,14 @@ try {
 		$assert( $native_match === YoOhw_Support_Router::reserves_content_url( home_url( $path ), $native ), 'WordPress mode route ' . $path );
 		$assert( $isolated_match === YoOhw_Support_Router::reserves_content_url( home_url( $path ), $isolated ), 'Isolated mode route ' . $path );
 	}
-	$assert( YoOhw_Support_Router::reserves_content_url( home_url( '/account/login/' ), $native, 'login' ), 'Native legacy page redirects can match a nested page slug.' );
+	$legacy_page = new WP_Post( (object) [ 'post_type' => 'page', 'post_name' => 'support', 'post_title' => 'Help center' ] );
+	$assert( YoOhw_Support_Router::reserves_content_url( home_url( '/account/support/' ), $native, $legacy_page ), 'Native legacy redirects can match aliases by nested page slug.' );
+	$legacy_page = new WP_Post( (object) [ 'post_type' => 'page', 'post_name' => 'customer-signin', 'post_title' => 'login' ] );
+	$assert( YoOhw_Support_Router::reserves_content_url( home_url( '/customer-signin/' ), $native, $legacy_page ), 'Native legacy redirects can match a page title.' );
+	$legacy_page = new WP_Post( (object) [ 'ID' => 12345, 'post_type' => 'page', 'post_name' => 'news', 'post_title' => 'Latest news' ] );
+	add_filter( 'pre_option_show_on_front', static function () { return 'page'; } );
+	add_filter( 'pre_option_page_for_posts', static function () { return 12345; } );
+	$assert( YoOhw_Support_Router::reserves_content_url( home_url( '/news/' ), $native, $legacy_page ), 'Native mode takes over an assigned posts page.' );
 	$assert( ! YoOhw_Support_Router::reserves_content_url( 'https://example.invalid/support/', $isolated ), 'External permalinks are outside the portal.' );
 	$support = get_page_by_path( 'support' );
 	if ( ! $support ) {

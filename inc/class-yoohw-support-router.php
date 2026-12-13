@@ -456,7 +456,7 @@ class YoOhw_Support_Router {
 	}
 
 	/** Does this proposed mode reserve a non-home URL currently used by site content? */
-	public static function reserves_content_url( string $url, string $mode, string $page_slug = '' ): bool {
+	public static function reserves_content_url( string $url, string $mode, ?WP_Post $page = null ): bool {
 		$path = self::relative_url_path( $url );
 		if ( '' === $path || wp_parse_url( $url, PHP_URL_HOST ) !== wp_parse_url( home_url(), PHP_URL_HOST ) ) {
 			return false; // The WordPress-mode choice explains the homepage replacement separately.
@@ -473,10 +473,19 @@ class YoOhw_Support_Router {
 		if ( YoOhw_Support_Settings::STORAGE_ISOLATED === $mode ) {
 			return (bool) preg_match( '#^support/customers/[0-9]+$#', $path );
 		}
-		return ! self::is_workspace_route_path( $path ) && (
-			isset( self::legacy_route_redirects()[ $path ] ) || in_array( $page_slug, self::legacy_page_slugs(), true )
-			|| preg_match( '#^support/' . $topic_base . '/[^/]+$#', $path )
-		);
+		if ( self::is_workspace_route_path( $path ) ) {
+			return false;
+		}
+		$legacy = self::legacy_route_redirects();
+		if ( isset( $legacy[ $path ] ) || preg_match( '#^support/' . $topic_base . '/[^/]+$#', $path ) ) {
+			return true;
+		}
+		if ( ! $page || 'page' !== $page->post_type ) {
+			return false;
+		}
+		$matches = array_merge( [ 'posts', 'add-new', 'login', 'lost-password', 'reset-password', 'topic-published' ], array_keys( $legacy ) );
+		return in_array( $page->post_name, $matches, true ) || in_array( $page->post_title, $matches, true )
+			|| ( 'page' === get_option( 'show_on_front' ) && (int) get_option( 'page_for_posts' ) === (int) $page->ID );
 	}
 
 	public static function topic_url( $post ): string {
