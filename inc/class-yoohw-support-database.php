@@ -852,10 +852,15 @@ class YoOhw_Support_Database {
 		$table = esc_sql( $parent_id ? self::replies_table() : self::topics_table() );
 		$manifest = self::encode_attachments( $files );
 		// Use a locking read of the complete manifest, including rows already moved to Trash.
-		$match = $parent_id
-			? $wpdb->get_var( $wpdb->prepare( "SELECT id FROM {$table} WHERE topic_id = %d AND BINARY attachment_ids = %s LIMIT 1 FOR UPDATE", $parent_id, $manifest ) )
-			: $wpdb->get_var( $wpdb->prepare( "SELECT id FROM {$table} WHERE BINARY attachment_ids = %s LIMIT 1 FOR UPDATE", $manifest ) );
-		return $wpdb->last_error ? null : (bool) $match;
+		$query = $parent_id
+			? $wpdb->prepare( "SELECT id FROM {$table} WHERE topic_id = %d AND BINARY attachment_ids = %s LIMIT 1 FOR UPDATE", $parent_id, $manifest )
+			: $wpdb->prepare( "SELECT id FROM {$table} WHERE BINARY attachment_ids = %s LIMIT 1 FOR UPDATE", $manifest );
+		// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- Both branches prepare the full query above.
+		$found = $wpdb->query( $query );
+		if ( $wpdb->last_error || ( 0 !== $found && 1 !== $found ) ) {
+			return null;
+		}
+		return 1 === $found;
 	}
 
 	public static function get_attachment_record( int $topic_id, int $reply_id ): ?array {

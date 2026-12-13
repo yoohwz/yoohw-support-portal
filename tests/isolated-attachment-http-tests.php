@@ -179,6 +179,19 @@ try {
 	$assert( $first_key && [] === $topic['attachment_ids'], 'A typed manifest never decodes as native media IDs.' );
 	$assert( true === YoOhw_Support_Database::attachment_manifest_exists( $topic['private_files'], 0 )
 		&& false === YoOhw_Support_Database::attachment_manifest_exists( $topic['private_files'], $topic_id ), 'Cleanup proof checks the exact manifest in its own record type.' );
+	$query_failure = static function ( string $query ) use ( $wpdb ): string {
+		if ( false !== strpos( $query, 'BINARY attachment_ids' ) && false !== strpos( $query, 'FOR UPDATE' ) ) {
+			$wpdb->last_error = '';
+			return '';
+		}
+		return $query;
+	};
+	add_filter( 'query', $query_failure );
+	try {
+		$assert( null === YoOhw_Support_Database::attachment_manifest_exists( $topic['private_files'], 0 ), 'A failed DB read without last_error never proves bytes can be discarded.' );
+	} finally {
+		remove_filter( 'query', $query_failure );
+	}
 	$assert( 0 === (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->posts} WHERE post_type = 'attachment' AND post_title LIKE %s", $wpdb->esc_like( $prefix ) . '%' ) ), 'No WordPress media record was created.' );
 	[ , , $html ] = $request( $topic_url, $owner_cookie );
 	$links = $urls( $html );
@@ -201,6 +214,43 @@ try {
 	$assert( 200 === $request( $record_url( $topic_download, $users['staff'], $topic_id, 0, $first_key ), $staff_cookie )[0], 'View-all staff can download an active topic attachment.' );
 	$assert( 404 === $request( add_query_arg( 'file', '../' . $first_key, $topic_download ), $owner_cookie )[0], 'A modified path-like file identifier is denied.' );
 	$dir = YoOhw_Support_Private_Storage::isolated_directory();
+	$old_https = $_SERVER['HTTPS'] ?? null;
+	try {
+		$_SERVER['HTTPS'] = 'off';
+		$http_dir = YoOhw_Support_Private_Storage::isolated_directory();
+		$_SERVER['HTTPS'] = 'on';
+		$assert( $dir === $http_dir && $dir === YoOhw_Support_Private_Storage::isolated_directory(), 'HTTP upload and HTTPS download resolve the same isolated directory.' );
+	} finally {
+		if ( null === $old_https ) {
+			unset( $_SERVER['HTTPS'] );
+		} else {
+			$_SERVER['HTTPS'] = $old_https;
+		}
+	}
+	$public_child = static function ( array $uploads ) use ( $dir ): array {
+		$uploads['basedir'] = strtoupper( $dir );
+		return $uploads;
+	};
+	add_filter( 'upload_dir', $public_child );
+	try {
+		$assert( is_wp_error( YoOhw_Support_Private_Storage::isolated_directory( true, true ) ), 'A site-specific child inside a case-aliased public upload root is rejected.' );
+	} finally {
+		remove_filter( 'upload_dir', $public_child );
+	}
+	$public_alias = static function ( $pre, array $args, string $url ) use ( $dir ) {
+		$leaf = basename( wp_parse_url( $url, PHP_URL_PATH ) );
+		if ( preg_match( '/^[0-9a-f]{32}$/D', $leaf ) && is_file( $dir . '/' . $leaf ) ) {
+			return [ 'response' => [ 'code' => 200 ], 'body' => file_get_contents( $dir . '/' . $leaf ) ];
+		}
+		return $pre;
+	};
+	add_filter( 'pre_http_request', $public_alias, 10, 3 );
+	try {
+		$assert( is_wp_error( YoOhw_Support_Private_Storage::isolated_directory( true, true ) ), 'A public mapping that exposes extensionless bytes blocks new uploads.' );
+	} finally {
+		remove_filter( 'pre_http_request', $public_alias, 10 );
+	}
+	$assert( $dir === YoOhw_Support_Private_Storage::isolated_directory( true, true ), 'Private storage re-verifies after the alias check.' );
 	$relative = '/' . basename( dirname( dirname( $dir ) ) ) . '/' . basename( dirname( $dir ) ) . '/isolated-attachments/' . $first_key;
 	foreach ( [ home_url( $relative ), home_url( '/isolated-attachments/' . $first_key ) ] as $direct ) {
 		$assert( 200 !== $request( $direct )[0], 'Direct HTTP does not expose the private path.' );

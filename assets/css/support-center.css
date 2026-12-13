@@ -2809,3 +2809,8 @@ time[data-yoohw-full-date]:not([data-yoohw-tooltip-dismissed]):focus::after {
   white-space: normal;
   pointer-events: auto;
 }
+
+ul.yoohw-attachments {
+	list-style: none;
+	padding: 0;
+}
