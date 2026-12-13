@@ -79,6 +79,11 @@ try {
 	$assert( ! $definition->public && ! $definition->publicly_queryable && ! $definition->show_in_rest && ! $definition->show_in_nav_menus
 		&& false === $definition->rewrite && false === $definition->query_var && [] === $definition->object_type
 		&& 'do_not_allow' === $definition->cap->assign_terms, 'Support category taxonomy has no WordPress object or public surface.' );
+	$external_menu_item = [ 'menu-item-type' => 'taxonomy', 'menu-item-object' => $taxonomy ];
+	$assert( is_wp_error( apply_filters( 'rest_pre_insert_nav_menu_item', $external_menu_item ) ), 'Reject an explicit isolated taxonomy reference in a REST menu item.' );
+	$native_menu_item = (object) [ 'type' => 'taxonomy', 'object' => 'category' ];
+	$assert( [ $native_menu_item ] === apply_filters( 'wp_get_nav_menu_items', [ (object) [ 'type' => 'taxonomy', 'object' => $taxonomy ], $native_menu_item ] ),
+		'Navigation output excludes isolated taxonomy items and keeps native items.' );
 	$admin  = (int) get_users( [ 'role' => 'administrator', 'fields' => 'ID', 'number' => 1 ] )[0];
 	$users  = [];
 	foreach ( [ 'owner' => 'subscriber', 'other' => 'contributor', 'staff' => 'subscriber' ] as $name => $role ) {

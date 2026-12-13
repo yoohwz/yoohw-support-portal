@@ -63,6 +63,8 @@ class YoOhw_Support_Categories {
 		);
 
 		add_action( 'rest_api_init', [ __CLASS__, 'hide_from_rest' ], 0 );
+		add_filter( 'rest_pre_insert_nav_menu_item', [ __CLASS__, 'reject_rest_menu_item' ] );
+		add_filter( 'wp_get_nav_menu_items', [ __CLASS__, 'exclude_menu_items' ] );
 		add_filter( 'pre_insert_term', [ __CLASS__, 'validate_parent_on_create' ], 10, 3 );
 		add_filter( 'wp_update_term_parent', [ __CLASS__, 'validate_parent_on_update' ], 20, 3 );
 		add_action( 'pre_delete_term', [ __CLASS__, 'protect_parent' ], 10, 2 );
@@ -76,6 +78,21 @@ class YoOhw_Support_Categories {
 		if ( defined( 'REST_REQUEST' ) && REST_REQUEST ) {
 			unregister_taxonomy( self::TAXONOMY );
 		}
+	}
+
+	public static function reject_rest_menu_item( $item ) {
+		if ( is_array( $item ) && 'taxonomy' === ( $item['menu-item-type'] ?? '' )
+			&& self::TAXONOMY === ( $item['menu-item-object'] ?? '' ) ) {
+			return new WP_Error( 'invalid_support_category_menu_item', __( 'Support categories cannot be used as navigation menu items.', 'yoohw-support-portal' ), [ 'status' => 400 ] );
+		}
+		return $item;
+	}
+
+	public static function exclude_menu_items( array $items ): array {
+		// Core can store a classic menu item with an explicit taxonomy even when it is unregistered.
+		return array_values( array_filter( $items, static function ( $item ): bool {
+			return 'taxonomy' !== $item->type || self::TAXONOMY !== $item->object;
+		} ) );
 	}
 
 	public static function validate_parent_on_create( $name, string $taxonomy, $args ) {

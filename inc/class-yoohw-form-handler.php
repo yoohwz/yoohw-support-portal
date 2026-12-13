@@ -31,6 +31,7 @@ class YoOhw_Form_Handler {
         $category_id = is_string( $_POST['yoohw_post_category'] ) && ctype_digit( $_POST['yoohw_post_category'] )
             ? absint( $_POST['yoohw_post_category'] ) : 0;
         $taxonomy = YoOhw_Support_Categories::active_taxonomy();
+        $isolated = YoOhw_Support_Categories::TAXONOMY === $taxonomy;
         $category = get_term( $category_id, $taxonomy );
 
         if ( ! $category instanceof WP_Term ) {
@@ -44,7 +45,7 @@ class YoOhw_Form_Handler {
             wp_die( esc_html__( 'This category is not available for new topics.', 'yoohw-support-portal' ) );
         }
 
-        if ( YoOhw_Support_Categories::TAXONOMY === $taxonomy ) {
+        if ( $isolated ) {
             $user_codes = $is_admin ? [] : YoOhw_Shortcode::get_user_access_codes( $user_id );
             if ( ! YoOhw_Support_Categories::allows( $category, $user_codes, $user_id, $is_admin ) ) {
                 wp_die( esc_html__( 'You do not have permission to post in this category.', 'yoohw-support-portal' ) );
@@ -57,7 +58,7 @@ class YoOhw_Form_Handler {
             }
         }
 
-		if ( ! YoOhw_Support_Settings::uses_isolated_storage() ) {
+		if ( ! $isolated ) {
 			YoOhw_Shortcode::validate_attachment_uploads();
 		}
 
@@ -86,7 +87,7 @@ class YoOhw_Form_Handler {
 			);
 		}
 
-		if ( YoOhw_Support_Settings::uses_isolated_storage() ) {
+		if ( $isolated ) {
 			$topic_id = YoOhw_Isolated_Attachments::submit(
 				'topic',
 				[

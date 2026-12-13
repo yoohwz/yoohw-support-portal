@@ -28,6 +28,7 @@ $settings_filter = static function () use ( &$mode, &$show_working_days, &$days,
 		'allow_topic_attachments' => '1',
 		'isolated_allow_topic_attachments' => '0',
 		'show_working_days' => $show_working_days,
+		'isolated_show_working_days' => '0',
 		'working_days' => $days,
 	] );
 };
@@ -136,7 +137,7 @@ try {
 				$assert( false !== $position && $position < strpos( $form, 'id="yoohw_post_title"' ), 'Working days appear before the first field.' );
 				$assert( false !== strpos( $form, 'Monday–Friday (' . esc_html( wp_timezone_string() ) . ')' ), 'The notice shows the selected days and site timezone.' );
 			} else {
-				$assert( false === $position, 'Isolated storage hides the notice even when enabled.' );
+				$assert( false === $position, 'Isolated storage ignores the native Working days setting.' );
 			}
 		}
 		if ( 'wordpress' === $mode ) {
