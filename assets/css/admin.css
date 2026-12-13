@@ -59,3 +59,49 @@
 .yoohw-shortcode-list dt { margin-bottom: 4px; font-weight: 600; }
 .yoohw-shortcode-list dd { margin: 0; }
 .yoohw-shortcode-guide li { margin-bottom: 8px; }
+
+@media (min-width: 783px) {
+	.yoohw-support-topics .column-sender { width: 16%; }
+	.yoohw-support-topics .column-category { width: 18%; }
+	.yoohw-support-topics .column-status { width: 13%; }
+	.yoohw-support-topics .column-created { width: 16%; }
+}
+
+.yoohw-support-topics .column-title,
+.yoohw-support-topics .column-sender,
+.yoohw-support-topics .column-category {
+	overflow-wrap: anywhere;
+}
+
+.yoohw-support-topics .yoohw-topic-status {
+	display: inline-block;
+	box-sizing: border-box;
+	max-width: 100%;
+	padding: 2px 9px;
+	border: 1px solid #dcdcde;
+	border-radius: 999px;
+	background: #f6f7f7;
+	color: #3c434a;
+	font-size: 12px;
+	font-weight: 600;
+	line-height: 1.4;
+	overflow-wrap: anywhere;
+}
+
+.yoohw-support-topics .yoohw-topic-status.is-open {
+	border-color: #b9d6eb;
+	background: #eaf4fb;
+	color: #155785;
+}
+
+.yoohw-support-topics .yoohw-topic-status.is-resolved {
+	border-color: #b4d7bf;
+	background: #eaf6ee;
+	color: #256239;
+}
+
+.yoohw-support-topics .yoohw-topic-status.is-trash {
+	border-color: #ebc3c3;
+	background: #fbeeee;
+	color: #8a3030;
+}

@@ -47,6 +47,21 @@ class YoOhw_Support_Admin_Topics {
 			self::menu_icon()
 		);
 		add_action( 'load-' . get_plugin_page_hookname( self::PAGE_SLUG, '' ), [ __CLASS__, 'handle_form_submission' ] );
+		add_action( 'admin_enqueue_scripts', [ __CLASS__, 'enqueue_styles' ] );
+	}
+
+	public static function enqueue_styles( string $hook_suffix ): void {
+		if ( 'toplevel_page_' . self::PAGE_SLUG !== $hook_suffix ) {
+			return;
+		}
+
+		$stylesheet = 'assets/css/admin.css';
+		wp_enqueue_style(
+			'yoohw-support-portal-admin',
+			YOOHW_SUPPORT_PORTAL_URL . $stylesheet,
+			[],
+			YoOhw_Support_Assets::version( YOOHW_SUPPORT_PORTAL_PATH . $stylesheet )
+		);
 	}
 
 	public static function handle_form_submission(): void {
