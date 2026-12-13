@@ -286,51 +286,102 @@ class YoOhw_Support_Admin_Topics {
 	}
 
 	private static function render_topic( array $topic, bool $can_manage ): void {
-		$trashed = ! empty( $topic['trashed_at'] );
-		$replies = YoOhw_Support_Database::get_replies( $topic['id'], $can_manage );
+		$trashed  = ! empty( $topic['trashed_at'] );
+		$replies  = YoOhw_Support_Database::get_replies( $topic['id'], $can_manage );
+		$category = implode( ' / ', YoOhw_Support_Controller::isolated_category_path( $topic['category_id'] ) );
 		?>
-		<div class="wrap">
+		<div class="wrap yoohw-topic-detail">
 			<p><a href="<?php echo esc_url( self::page_url() ); ?>"><?php esc_html_e( 'Back to Support Topics', 'yoohw-support-portal' ); ?></a></p>
-			<h1><?php echo esc_html( $topic['title'] ); ?></h1>
-			<?php self::render_bulk_notice(); ?>
 			<?php if ( $can_manage ) : ?>
 				<form method="post" action="<?php echo esc_url( self::page_url() ); ?>">
 					<?php wp_nonce_field( 'bulk-yoohw-support-topics' ); ?>
 					<input type="hidden" name="return_topic" value="<?php echo esc_attr( $topic['id'] ); ?>">
 			<?php endif; ?>
-			<p>
-				<?php if ( $trashed ) : ?>
-					<span><?php esc_html_e( 'This topic is in Trash.', 'yoohw-support-portal' ); ?></span>
-				<?php else : ?>
-					<a class="button button-primary" href="<?php echo esc_url( YoOhw_Support_Router::topic_url_by_key( $topic['public_key'] ) ); ?>"><?php esc_html_e( 'Open on portal', 'yoohw-support-portal' ); ?></a>
-				<?php endif; ?>
-				<?php if ( $can_manage ) : ?>
-					<?php echo self::trash_action_button( $topic['id'], $trashed, false ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Button output is escaped. ?>
-				<?php endif; ?>
-			</p>
-			<div class="card">
-				<?php self::render_message( $topic ); ?>
-			</div>
-			<h2><?php esc_html_e( 'Replies', 'yoohw-support-portal' ); ?></h2>
-			<?php if ( ! $replies ) : ?>
-				<p><?php esc_html_e( 'No replies yet.', 'yoohw-support-portal' ); ?></p>
+			<header class="yoohw-topic-detail-header">
+				<div class="yoohw-topic-detail-title">
+					<h1><?php echo esc_html( $topic['title'] ); ?></h1>
+					<?php echo self::status_badge( $trashed ? 'trash' : $topic['status'] ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Badge markup is escaped. ?>
+				</div>
+				<div class="yoohw-topic-detail-actions">
+					<?php if ( ! $trashed ) : ?>
+						<a class="button button-primary" href="<?php echo esc_url( YoOhw_Support_Router::topic_url_by_key( $topic['public_key'] ) ); ?>"><?php esc_html_e( 'Open on portal', 'yoohw-support-portal' ); ?></a>
+					<?php endif; ?>
+					<?php if ( $can_manage ) : ?>
+						<?php echo self::trash_action_button( $topic['id'], $trashed, false ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Button output is escaped. ?>
+					<?php endif; ?>
+				</div>
+			</header>
+			<hr class="wp-header-end">
+			<?php self::render_bulk_notice(); ?>
+			<?php if ( $trashed ) : ?>
+				<div class="notice notice-warning inline"><p><?php esc_html_e( 'This topic is in Trash.', 'yoohw-support-portal' ); ?></p></div>
 			<?php endif; ?>
-			<?php foreach ( $replies as $reply ) : ?>
-				<article class="card">
-					<?php self::render_message( $reply ); ?>
-					<?php if ( ! empty( $reply['trashed_at'] ) ) : ?>
-						<p><?php esc_html_e( 'This reply is in Trash.', 'yoohw-support-portal' ); ?></p>
-					<?php endif; ?>
-					<?php if ( $can_manage && ! $trashed ) : ?>
-						<?php echo self::trash_action_button( $reply['id'], ! empty( $reply['trashed_at'] ), true ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Button output is escaped. ?>
-					<?php endif; ?>
-				</article>
-			<?php endforeach; ?>
+			<section class="yoohw-topic-panel" aria-labelledby="yoohw-topic-details-heading">
+				<h2 id="yoohw-topic-details-heading"><?php esc_html_e( 'Topic details', 'yoohw-support-portal' ); ?></h2>
+				<dl class="yoohw-topic-details-grid">
+					<div>
+						<dt><?php esc_html_e( 'Sender', 'yoohw-support-portal' ); ?></dt>
+						<dd><?php echo esc_html( self::sender_name( $topic['author_id'] ) ); ?></dd>
+					</div>
+					<div>
+						<dt><?php esc_html_e( 'Category', 'yoohw-support-portal' ); ?></dt>
+						<dd><?php echo esc_html( $category ); ?></dd>
+					</div>
+					<div>
+						<dt><?php esc_html_e( 'Created', 'yoohw-support-portal' ); ?></dt>
+						<dd><?php YoOhw_Support_Date_Time::output( $topic['created_at'], true ); ?></dd>
+					</div>
+				</dl>
+			</section>
+			<article class="yoohw-topic-panel" aria-labelledby="yoohw-topic-original-heading">
+				<h2 id="yoohw-topic-original-heading"><?php esc_html_e( 'Original message', 'yoohw-support-portal' ); ?></h2>
+				<?php self::render_message( $topic ); ?>
+			</article>
+			<section class="yoohw-topic-replies" aria-labelledby="yoohw-topic-replies-heading">
+				<h2 id="yoohw-topic-replies-heading"><?php esc_html_e( 'Replies', 'yoohw-support-portal' ); ?> <span class="yoohw-topic-reply-count">(<?php echo esc_html( number_format_i18n( count( $replies ) ) ); ?>)</span></h2>
+				<?php if ( ! $replies ) : ?>
+					<p><?php esc_html_e( 'No replies yet.', 'yoohw-support-portal' ); ?></p>
+				<?php else : ?>
+					<ol class="yoohw-topic-timeline" role="list">
+						<?php foreach ( $replies as $reply ) : ?>
+							<?php $reply_trashed = ! empty( $reply['trashed_at'] ); ?>
+							<li>
+								<article class="yoohw-topic-panel">
+									<header class="yoohw-topic-reply-header">
+										<strong><?php echo esc_html( self::sender_name( $reply['author_id'] ) ); ?></strong>
+										<?php YoOhw_Support_Date_Time::output( $reply['created_at'], true ); ?>
+										<?php if ( $reply_trashed ) : ?>
+											<?php echo self::status_badge( 'trash' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Badge markup is escaped. ?>
+										<?php endif; ?>
+									</header>
+									<?php self::render_message( $reply ); ?>
+									<?php if ( $can_manage && ! $trashed ) : ?>
+										<?php echo self::trash_action_button( $reply['id'], $reply_trashed, true ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Button output is escaped. ?>
+									<?php endif; ?>
+								</article>
+							</li>
+						<?php endforeach; ?>
+					</ol>
+				<?php endif; ?>
+			</section>
 			<?php if ( $can_manage ) : ?>
 				</form>
 			<?php endif; ?>
 		</div>
 		<?php
+	}
+
+	public static function status_badge( string $status ): string {
+		$labels = [
+			'open'     => __( 'Open', 'yoohw-support-portal' ),
+			'resolved' => __( 'Resolved', 'yoohw-support-portal' ),
+			'trash'    => __( 'Trash', 'yoohw-support-portal' ),
+		];
+		return sprintf(
+			'<span class="yoohw-topic-status %1$s">%2$s</span>',
+			esc_attr( isset( $labels[ $status ] ) ? 'is-' . $status : '' ),
+			esc_html( $labels[ $status ] ?? $status )
+		);
 	}
 
 	public static function trash_action_button( int $id, bool $trashed, bool $reply ): string {
@@ -370,8 +421,7 @@ class YoOhw_Support_Admin_Topics {
 			'ul'         => [],
 		];
 		?>
-		<p><strong><?php echo esc_html( self::sender_name( $message['author_id'] ) ); ?></strong> &middot; <?php YoOhw_Support_Date_Time::output( $message['created_at'], true ); ?></p>
-		<div><?php echo wp_kses( wpautop( $message['content'] ), $allowed_html ); ?></div>
+		<div class="yoohw-topic-message"><?php echo wp_kses( wpautop( $message['content'] ), $allowed_html ); ?></div>
 		<?php
 	}
 }
