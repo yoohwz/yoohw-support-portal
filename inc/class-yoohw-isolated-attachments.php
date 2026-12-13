@@ -43,7 +43,7 @@ final class YoOhw_Isolated_Attachments {
 
 	public static function submission_error( WP_Error $error, int $default ): void {
 		$status = $error->get_error_data();
-		wp_die( esc_html( $error->get_error_message() ), '', [ 'response' => is_int( $status ) ? $status : $default, 'back_link' => true ] );
+		wp_die( esc_html( $error->get_error_message() ), '', [ 'response' => absint( is_int( $status ) ? $status : $default ), 'back_link' => true ] );
 	}
 
 	/** @return array|WP_Error */
@@ -72,6 +72,7 @@ final class YoOhw_Isolated_Attachments {
 		foreach ( $uploads as $file ) {
 			$key = str_replace( '-', '', wp_generate_uuid4() );
 			$path = $directory . '/' . $key;
+			// phpcs:ignore Generic.PHP.ForbiddenFunctions.Found -- PHP enforces authentic upload origin while targeting a verified private path outside the public WordPress media flow.
 			if ( file_exists( $path ) || is_link( $path ) || ! move_uploaded_file( $file['tmp_name'], $path ) ) {
 				self::discard( $directory, $staged );
 				return new WP_Error( 'yoohw_isolated_file_store', __( 'An attachment could not be saved. Try uploading the files again.', 'yoohw-support-portal' ), 503 );
@@ -161,9 +162,10 @@ final class YoOhw_Isolated_Attachments {
 		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- Values define the expected nonce, verified before looking up any file.
 		$topic_id = filter_var( wp_unslash( $_GET['topic_id'] ?? '' ), FILTER_VALIDATE_INT, [ 'options' => [ 'min_range' => 1 ] ] );
 		$reply_id = filter_var( wp_unslash( $_GET['reply_id'] ?? '' ), FILTER_VALIDATE_INT, [ 'options' => [ 'min_range' => 0 ] ] );
+		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Below, the raw key must match the complete generated pattern before any lookup.
 		$key = isset( $_GET['file'] ) && is_string( $_GET['file'] ) ? wp_unslash( $_GET['file'] ) : '';
 		$nonce = isset( $_GET['_wpnonce'] ) && is_string( $_GET['_wpnonce'] ) ? sanitize_text_field( wp_unslash( $_GET['_wpnonce'] ) ) : '';
-		$download = '1' === ( $_GET['download'] ?? '' );
+		$download = isset( $_GET['download'] ) && is_string( $_GET['download'] ) && '1' === sanitize_key( wp_unslash( $_GET['download'] ) );
 		// phpcs:enable WordPress.Security.NonceVerification.Recommended
 		if ( ! in_array( $_SERVER['REQUEST_METHOD'] ?? '', [ 'GET', 'HEAD' ], true ) || ! $topic_id || false === $reply_id
 			|| ! preg_match( '/^[0-9a-f]{32}$/D', $key ) || ! wp_verify_nonce( $nonce, self::nonce_action( $topic_id, $reply_id, $key ) ) ) {
