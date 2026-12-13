@@ -60,6 +60,10 @@
 .yoohw-shortcode-list dd { margin: 0; }
 .yoohw-shortcode-guide li { margin-bottom: 8px; }
 
+.yoohw-support-topics-header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.yoohw-support-topics-header > form { margin-inline-start: auto; max-width: 100%; }
+.yoohw-support-topics-header .button { white-space: normal; }
+
 @media (min-width: 783px) {
 	.yoohw-support-topics .column-sender { width: 16%; }
 	.yoohw-support-topics .column-category { width: 18%; }
