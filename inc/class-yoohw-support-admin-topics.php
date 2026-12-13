@@ -200,10 +200,13 @@ class YoOhw_Support_Admin_Topics {
 	}
 
 	private static function topic_edit_categories( array $topic ): array {
+		$current_id = $topic['category_id'];
 		$categories = [
-			$topic['category_id'] => implode( ' / ', YoOhw_Support_Controller::isolated_category_path( $topic['category_id'] ) ),
+			$current_id => get_term( $current_id, 'category' ) instanceof WP_Term
+				? implode( ' / ', YoOhw_Support_Controller::isolated_category_path( $current_id ) )
+				: __( 'No current category', 'yoohw-support-portal' ),
 		];
-		$user_id = get_current_user_id();
+		$user_id           = get_current_user_id();
 		$manage_categories = current_user_can( YoOhw_Support_Capabilities::MANAGE_CATEGORIES );
 		foreach ( YoOhw_Support_Controller::topic_category_filter_options() as $category ) {
 			$id = (int) $category['term']->term_id;
