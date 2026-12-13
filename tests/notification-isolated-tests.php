@@ -32,7 +32,7 @@ try {
 		throw new RuntimeException( 'Native global email template must not load in isolated mode.' );
 	}
 	ob_start(); YoOhw_Support_Email_Settings::render_fields(); $fields = ob_get_clean();
-	if ( false === strpos( $fields, 'isolated_email_admin' ) || false !== strpos( $fields, 'email_followup_hours' ) || ! has_action( 'admin_post_yoohw_support_email_preview' ) || ! has_action( 'yoohw_isolated_mail' ) ) {
+	if ( false === strpos( $fields, 'isolated_email_admin' ) || false !== strpos( $fields, 'yoohw-email_followup_hours' ) || false === strpos( $fields, 'yoohw-isolated_email_followup_hours' ) || ! has_action( 'admin_post_yoohw_support_email_preview' ) || ! has_action( 'yoohw_isolated_mail' ) || ! has_action( 'yoohw_isolated_lifecycle' ) ) {
 		throw new RuntimeException( 'Isolated notification controls and worker are available independently of reminders.' );
 	}
 	$allow_sample = true;

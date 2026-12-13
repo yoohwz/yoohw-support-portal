@@ -79,6 +79,9 @@ class YoOhw_Support_Settings {
 			'auto_resolve_hours'         => 48,
 			'working_days'               => [ 0, 1, 2, 3, 4, 5, 6 ],
 			'show_working_days'          => '0',
+			'isolated_auto_resolve_hours' => 0,
+			'isolated_working_days'       => [ 0, 1, 2, 3, 4, 5, 6 ],
+			'isolated_show_working_days'  => '0',
 			'frontend_date_time'         => 'site',
 			'reply_avatar_mode'          => 'wordpress',
 			'docs_url'                   => self::default_site_url( '/docs/' ),
@@ -142,30 +145,28 @@ class YoOhw_Support_Settings {
 	public static function render_working_days_field(): void {
 		global $wp_locale;
 		$settings = self::get();
-		$days     = $settings['working_days'];
-		echo '<fieldset' . disabled( self::uses_isolated_storage(), true, false ) . '><legend class="screen-reader-text">' . esc_html__( 'Working days', 'yoohw-support-portal' ) . '</legend>';
+		$prefix = self::uses_isolated_storage() ? 'isolated_' : '';
+		$days   = $settings[ $prefix . 'working_days' ];
+		$name   = self::OPTION_NAME . '[' . $prefix . 'working_days][]';
+		echo '<fieldset><legend class="screen-reader-text">' . esc_html__( 'Working days', 'yoohw-support-portal' ) . '</legend>';
 		// The hidden sentinel distinguishes an empty selection from an omitted field.
-		echo '<input type="hidden" name="' . esc_attr( self::OPTION_NAME . '[working_days][]' ) . '" value="">';
+		echo '<input type="hidden" name="' . esc_attr( $name ) . '" value="">';
 		for ( $i = 1; $i <= 7; ++$i ) {
 			$day = $i % 7;
-			echo '<label style="display:inline-block;margin:0 16px 8px 0"><input type="checkbox" name="' . esc_attr( self::OPTION_NAME . '[working_days][]' ) . '" value="' . esc_attr( $day ) . '" ' . checked( in_array( $day, $days, true ), true, false ) . '> ' . esc_html( $wp_locale->get_weekday( $day ) ) . '</label> ';
+			echo '<label style="display:inline-block;margin:0 16px 8px 0"><input type="checkbox" name="' . esc_attr( $name ) . '" value="' . esc_attr( $day ) . '" ' . checked( in_array( $day, $days, true ), true, false ) . '> ' . esc_html( $wp_locale->get_weekday( $day ) ) . '</label> ';
 		}
-		if ( ! self::uses_isolated_storage() ) {
-			$name = self::OPTION_NAME . '[show_working_days]';
-			echo '<p><input type="hidden" name="' . esc_attr( $name ) . '" value="0">';
-			echo '<label><input type="checkbox" name="' . esc_attr( $name ) . '" value="1" ' . checked( $settings['show_working_days'], '1', false ) . '> ' . esc_html__( 'Show working days to customers', 'yoohw-support-portal' ) . '</label></p>';
-		}
+		$name = self::OPTION_NAME . '[' . $prefix . 'show_working_days]';
+		echo '<p><input type="hidden" name="' . esc_attr( $name ) . '" value="0">';
+		echo '<label><input type="checkbox" name="' . esc_attr( $name ) . '" value="1" ' . checked( $settings[ $prefix . 'show_working_days' ], '1', false ) . '> ' . esc_html__( 'Show working days to customers', 'yoohw-support-portal' ) . '</label></p>';
 		echo '</fieldset><p class="description">' . esc_html__( 'Auto-resolve and reminders count time only on selected days. Unselected days pause the timer and these actions. Each selected day counts in full, without daily office hours. Select at least one day.', 'yoohw-support-portal' ) . '</p>';
 		/* translators: %s: WordPress timezone. */
 		echo '<p class="description">' . esc_html( sprintf( __( 'Uses the WordPress timezone: %s. Changes apply to existing open topics; overdue actions may run on the next working-day cron pass. Sent reminders are not repeated and resolved topics are not reopened.', 'yoohw-support-portal' ), wp_timezone_string() ) ) . '</p>';
-		if ( self::uses_isolated_storage() ) {
-			echo '<p class="description">' . esc_html__( 'Auto-resolve and reminders require WordPress posts/comments storage. Your saved working days are retained in isolated storage.', 'yoohw-support-portal' ) . '</p>';
-		}
 	}
 
 	private static function validate_closing_policy( array $value, array $current ): array {
-		$resolve = (int) $value['auto_resolve_hours'];
-		$warning = YoOhw_Support_Email_Settings::reminder_hours( 'close', $value );
+		$isolated = self::STORAGE_ISOLATED === $value['dedicated_portal_mode'];
+		$resolve  = (int) $value[ $isolated ? 'isolated_auto_resolve_hours' : 'auto_resolve_hours' ];
+		$warning  = $isolated ? (int) $value['isolated_email_close_hours'] : YoOhw_Support_Email_Settings::reminder_hours( 'close', $value );
 		if ( $resolve > 0 && $warning >= $resolve ) {
 			add_settings_error( 'yoohw_support_portal', 'closing_policy', __( 'The closing warning must be earlier than auto-resolve. Your changes were not saved. Adjust the warning in Emails or the duration in General first.', 'yoohw-support-portal' ) );
 			return $current;
@@ -175,12 +176,11 @@ class YoOhw_Support_Settings {
 
 	public static function render_auto_resolve_field(): void {
 		$settings = self::get();
+		$key      = self::uses_isolated_storage() ? 'isolated_auto_resolve_hours' : 'auto_resolve_hours';
 		?>
-		<input type="number" class="small-text" id="yoohw-auto-resolve-hours" name="<?php echo esc_attr( self::OPTION_NAME ); ?>[auto_resolve_hours]" min="0" step="1" value="<?php echo esc_attr( $settings['auto_resolve_hours'] ); ?>" <?php disabled( self::uses_isolated_storage() ); ?>> <?php esc_html_e( 'hours', 'yoohw-support-portal' ); ?>
-		<p class="description"><?php esc_html_e( 'Hours counted on working days after the latest support reply without a customer response. Leave empty or enter 0 to disable. Resolving also closes comments. Changes apply to existing open topics; shortening this time or re-enabling may resolve overdue topics on a later cron pass. Resolved topics are not reopened.', 'yoohw-support-portal' ); ?></p>
-		<?php if ( self::uses_isolated_storage() ) : ?>
-			<p class="description"><?php esc_html_e( 'Auto-resolve requires WordPress posts/comments storage. Your saved preference is retained in isolated storage.', 'yoohw-support-portal' ); ?></p>
-		<?php endif;
+		<input type="number" class="small-text" id="yoohw-auto-resolve-hours" name="<?php echo esc_attr( self::OPTION_NAME . '[' . $key . ']' ); ?>" min="0" step="1" value="<?php echo esc_attr( $settings[ $key ] ); ?>"> <?php esc_html_e( 'hours', 'yoohw-support-portal' ); ?>
+		<p class="description"><?php esc_html_e( 'Hours counted on working days after the latest support reply without a customer response. Leave empty or enter 0 to disable. Resolving prevents new replies. Changes apply to existing open topics; shortening this time or re-enabling may resolve overdue topics on a later cron pass. Resolved topics are not reopened.', 'yoohw-support-portal' ); ?></p>
+		<?php
 	}
 
 	public static function feature_enabled( string $key ): bool {
@@ -576,7 +576,7 @@ class YoOhw_Support_Settings {
 			$clean[ $key ] = esc_url_raw( $url );
 		}
 
-		$storage_mode = isset( $value['dedicated_portal_mode'] ) ? sanitize_key( (string) $value['dedicated_portal_mode'] ) : '';
+		$storage_mode = sanitize_key( (string) ( $value['dedicated_portal_mode'] ?? $current['dedicated_portal_mode'] ) );
 		$clean['dedicated_portal_mode'] = in_array( $storage_mode, [ self::STORAGE_WORDPRESS, self::STORAGE_ISOLATED ], true )
 			? $storage_mode
 			: self::STORAGE_WORDPRESS;
@@ -605,9 +605,9 @@ class YoOhw_Support_Settings {
 			$clean[ $key ] = '' !== $label ? $label : $default;
 		}
 
-		// Preserve omitted feature fields (for example the disabled isolated-storage fieldset).
-		$current = self::get();
-		foreach ( [ 'allow_topic_attachments', 'allow_reply_attachments', 'collapse_older_replies', 'show_working_days' ] as $key ) {
+		// Preserve omitted feature fields and the lifecycle settings of the other storage mode.
+		$prefix = self::STORAGE_ISOLATED === $current['dedicated_portal_mode'] ? 'isolated_' : '';
+		foreach ( [ 'allow_topic_attachments', 'allow_reply_attachments', 'collapse_older_replies' ] as $key ) {
 			$raw = $value[ $key ] ?? $current[ $key ];
 			$clean[ $key ] = in_array( $raw, [ '1', 1, true ], true ) ? '1' : '0';
 		}
@@ -628,9 +628,16 @@ class YoOhw_Support_Settings {
 			}
 		}
 
-		$clean['working_days'] = $current['working_days'];
-		if ( array_key_exists( 'working_days', $value ) ) {
-			$raw = $value['working_days'];
+		foreach ( [ 'working_days', 'auto_resolve_hours', 'show_working_days' ] as $field ) {
+			$clean[ $field ] = $current[ $field ];
+			$clean[ 'isolated_' . $field ] = $current[ 'isolated_' . $field ];
+		}
+		$lifecycle = $clean['dedicated_portal_mode'] === $current['dedicated_portal_mode'] ? $value : [];
+		$key = $prefix . 'show_working_days';
+		$clean[ $key ] = in_array( $lifecycle[ $key ] ?? $current[ $key ], [ '1', 1, true ], true ) ? '1' : '0';
+		$key = $prefix . 'working_days';
+		if ( array_key_exists( $key, $lifecycle ) ) {
+			$raw = $lifecycle[ $key ];
 			$days = [];
 			$valid = is_array( $raw );
 			foreach ( is_array( $raw ) ? $raw : [] as $day ) {
@@ -646,19 +653,19 @@ class YoOhw_Support_Settings {
 			if ( ! $valid || ! $days ) {
 				add_settings_error( 'yoohw_support_portal', 'working_days', __( 'Select at least one valid working day. Your previous working days were retained.', 'yoohw-support-portal' ) );
 			} else {
-				$clean['working_days'] = array_values( array_unique( $days ) );
-				sort( $clean['working_days'] );
+				$clean[ $key ] = array_values( array_unique( $days ) );
+				sort( $clean[ $key ] );
 			}
 		}
 
-		$clean['auto_resolve_hours'] = $current['auto_resolve_hours'];
-		if ( array_key_exists( 'auto_resolve_hours', $value ) ) {
-			$raw = is_scalar( $value['auto_resolve_hours'] ) && ! is_bool( $value['auto_resolve_hours'] ) ? trim( (string) $value['auto_resolve_hours'] ) : null;
+		$key = $prefix . 'auto_resolve_hours';
+		if ( array_key_exists( $key, $lifecycle ) ) {
+			$raw = is_scalar( $lifecycle[ $key ] ) && ! is_bool( $lifecycle[ $key ] ) ? trim( (string) $lifecycle[ $key ] ) : null;
 			$hours = '' === $raw ? 0 : filter_var( $raw, FILTER_VALIDATE_INT, [ 'options' => [ 'min_range' => 0, 'max_range' => intdiv( PHP_INT_MAX, HOUR_IN_SECONDS ) ] ] );
 			if ( null === $raw || false === $hours ) {
 				add_settings_error( 'yoohw_support_portal', 'auto_resolve_hours', __( 'Enter a non-negative whole number of hours for auto-resolve. The previous duration was retained.', 'yoohw-support-portal' ) );
 			} else {
-				$clean['auto_resolve_hours'] = $hours;
+				$clean[ $key ] = $hours;
 			}
 		}
 		return self::validate_closing_policy( array_merge( $clean, YoOhw_Support_Email_Settings::sanitize( 'general' === $tab ? [] : $value, $current ) ), $current );

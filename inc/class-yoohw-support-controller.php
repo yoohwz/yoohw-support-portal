@@ -1092,7 +1092,8 @@ class YoOhw_Support_Controller {
 		<form id="yoohw_post_form" class="yoohw-form yoohw-topic-form" action="" method="post" enctype="multipart/form-data" data-yoohw-form="topic">
 			<?php wp_nonce_field( 'yoohw_submit_post', 'yoohw_submit_post_nonce' ); ?>
 
-			<?php if ( '1' === $settings['show_working_days'] && ! YoOhw_Support_Settings::uses_isolated_storage() ) : ?>
+			<?php $days_prefix = YoOhw_Support_Settings::uses_isolated_storage() ? 'isolated_' : ''; ?>
+			<?php if ( '1' === $settings[ $days_prefix . 'show_working_days' ] ) : ?>
 				<div class="yoohw-field yoohw-working-days">
 					<strong><?php esc_html_e( 'Working days', 'yoohw-support-portal' ); ?></strong>
 					<span>
@@ -1100,7 +1101,7 @@ class YoOhw_Support_Controller {
 						printf(
 							/* translators: 1: Working days, 2: WordPress timezone. */
 							esc_html__( '%1$s (%2$s)', 'yoohw-support-portal' ),
-							esc_html( self::working_days_label( $settings['working_days'] ) ),
+							esc_html( self::working_days_label( $settings[ $days_prefix . 'working_days' ] ) ),
 							esc_html( wp_timezone_string() )
 						);
 						?>
