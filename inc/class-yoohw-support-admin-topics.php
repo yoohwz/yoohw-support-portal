@@ -74,13 +74,14 @@ class YoOhw_Support_Admin_Topics {
 			wp_die( esc_html__( 'You are not allowed to view support topics on this screen.', 'yoohw-support-portal' ), '', [ 'response' => 403 ] );
 		}
 
+		$redirect = self::posted_list_args();
+
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- The reply handler verifies a nonce bound to the topic before writing.
 		if ( isset( $_POST['yoohw_reply_action'] ) ) {
 			self::handle_reply_submission();
 			return;
 		}
 
-		$redirect = self::posted_list_args();
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Search and paging redirect without changing state.
 		if ( ! isset( $_POST['bulk_action'] ) && ! isset( $_POST['yoohw_row_action'] ) ) {
 			wp_safe_redirect( self::page_url( $redirect ), 303 );
@@ -322,24 +323,6 @@ class YoOhw_Support_Admin_Topics {
 				wp_die( esc_html__( 'Support topic not found.', 'yoohw-support-portal' ), '', [ 'response' => 404 ] );
 			}
 
-			// phpcs:ignore WordPress.Security.NonceVerification.Recommended,WordPress.Security.ValidatedSanitizedInput -- Read-only route with capability and reply-parent checks below.
-			$reply_editor = $_GET['reply_editor'] ?? '';
-			if ( '' !== $reply_editor ) {
-				if ( ! $can_manage || ! empty( $topic['trashed_at'] ) ) {
-					wp_die( esc_html__( 'You are not allowed to manage replies for this topic.', 'yoohw-support-portal' ), '', [ 'response' => 403 ] );
-				}
-				$reply_id = self::positive_id( $reply_editor );
-				$reply    = $reply_id ? YoOhw_Support_Database::get_reply_for_edit( $topic['id'], $reply_id ) : null;
-				if ( 'new' === $reply_editor && 'open' !== $topic['status'] ) {
-					wp_die( esc_html__( 'This topic is closed to new replies.', 'yoohw-support-portal' ), '', [ 'response' => 409 ] );
-				}
-				if ( 'new' !== $reply_editor && ! $reply ) {
-					wp_die( esc_html__( 'Support reply not found.', 'yoohw-support-portal' ), '', [ 'response' => 404 ] );
-				}
-				self::render_reply_editor( $topic, $reply );
-				return;
-			}
-
 			self::render_topic( $topic, $can_manage );
 			return;
 		}
@@ -404,6 +387,14 @@ class YoOhw_Support_Admin_Topics {
 			case 'restore_reply':
 				$message = $count ? __( 'Reply restored.', 'yoohw-support-portal' ) : __( 'No reply was restored.', 'yoohw-support-portal' );
 				break;
+			case 'empty':
+				$class   = 'notice-warning';
+				$message = __( 'Select at least one topic.', 'yoohw-support-portal' );
+				break;
+			case 'error':
+				$class   = 'notice-error';
+				$message = __( 'The selected items could not be updated.', 'yoohw-support-portal' );
+				break;
 			case 'reply_created':
 				$message = __( 'Reply added.', 'yoohw-support-portal' );
 				break;
@@ -415,14 +406,6 @@ class YoOhw_Support_Admin_Topics {
 				$message = $count ? sprintf( _n( '%s reply updated.', '%s replies updated.', $count, 'yoohw-support-portal' ), number_format_i18n( $count ) )
 					: __( 'No replies were changed.', 'yoohw-support-portal' );
 				break;
-			case 'empty':
-				$class   = 'notice-warning';
-				$message = __( 'Select at least one topic.', 'yoohw-support-portal' );
-				break;
-			case 'error':
-				$class   = 'notice-error';
-				$message = __( 'The selected items could not be updated.', 'yoohw-support-portal' );
-				break;
 			default:
 				return;
 		}
@@ -431,6 +414,24 @@ class YoOhw_Support_Admin_Topics {
 	}
 
 	private static function render_topic( array $topic, bool $can_manage ): void {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended,WordPress.Security.ValidatedSanitizedInput -- Read-only route with capability and reply-parent checks below.
+		$reply_editor = $_GET['reply_editor'] ?? '';
+		if ( '' !== $reply_editor ) {
+			if ( ! $can_manage || ! empty( $topic['trashed_at'] ) ) {
+				wp_die( esc_html__( 'You are not allowed to manage replies for this topic.', 'yoohw-support-portal' ), '', [ 'response' => 403 ] );
+			}
+			$reply_id = self::positive_id( $reply_editor );
+			$reply    = $reply_id ? YoOhw_Support_Database::get_reply_for_edit( $topic['id'], $reply_id ) : null;
+			if ( 'new' === $reply_editor && 'open' !== $topic['status'] ) {
+				wp_die( esc_html__( 'This topic is closed to new replies.', 'yoohw-support-portal' ), '', [ 'response' => 409 ] );
+			}
+			if ( 'new' !== $reply_editor && ! $reply ) {
+				wp_die( esc_html__( 'Support reply not found.', 'yoohw-support-portal' ), '', [ 'response' => 404 ] );
+			}
+			self::render_reply_editor( $topic, $reply );
+			return;
+		}
+
 		$trashed  = ! empty( $topic['trashed_at'] );
 		$replies  = YoOhw_Support_Database::get_replies( $topic['id'], $can_manage );
 		$category = implode( ' / ', YoOhw_Support_Controller::isolated_category_path( $topic['category_id'] ) );
@@ -537,6 +538,43 @@ class YoOhw_Support_Admin_Topics {
 		<?php
 	}
 
+	public static function status_badge( string $status ): string {
+		$labels = [
+			'open'     => __( 'Open', 'yoohw-support-portal' ),
+			'resolved' => __( 'Resolved', 'yoohw-support-portal' ),
+			'trash'    => __( 'Trash', 'yoohw-support-portal' ),
+			'approved' => __( 'Approved', 'yoohw-support-portal' ),
+			'pending'  => __( 'Pending', 'yoohw-support-portal' ),
+			'spam'     => __( 'Spam', 'yoohw-support-portal' ),
+		];
+		return sprintf(
+			'<span class="yoohw-topic-status %1$s">%2$s</span>',
+			esc_attr( isset( $labels[ $status ] ) ? 'is-' . $status : '' ),
+			esc_html( $labels[ $status ] ?? $status )
+		);
+	}
+
+	public static function trash_action_button( int $id, bool $trashed, bool $reply ): string {
+		$action = $trashed ? 'restore' : 'trash';
+		if ( $reply ) {
+			$action .= '_reply';
+		}
+		$label = $trashed ? __( 'Restore', 'yoohw-support-portal' ) : ( $reply ? __( 'Trash', 'yoohw-support-portal' ) : __( 'Move to Trash', 'yoohw-support-portal' ) );
+		$class = $trashed ? 'button-link' : 'button-link button-link-delete';
+		return sprintf(
+			'<button type="submit" name="yoohw_row_action" value="%1$s" class="%2$s" formmethod="post" formaction="%3$s">%4$s</button>',
+			esc_attr( $action . ':' . $id ),
+			esc_attr( $class ),
+			esc_url( self::page_url() ),
+			esc_html( $label )
+		);
+	}
+
+	private static function sender_name( int $user_id ): string {
+		$user = get_userdata( $user_id );
+		return $user ? $user->display_name : __( 'Unknown user', 'yoohw-support-portal' );
+	}
+
 	private static function render_reply_actions( int $topic_id, array $reply, bool $trashed ): void {
 		$status = $reply['moderation_status'];
 		$labels = self::reply_actions();
@@ -577,43 +615,6 @@ class YoOhw_Support_Admin_Topics {
 			</form>
 		</div>
 		<?php
-	}
-
-	public static function status_badge( string $status ): string {
-		$labels = [
-			'open'     => __( 'Open', 'yoohw-support-portal' ),
-			'resolved' => __( 'Resolved', 'yoohw-support-portal' ),
-			'trash'    => __( 'Trash', 'yoohw-support-portal' ),
-			'approved' => __( 'Approved', 'yoohw-support-portal' ),
-			'pending'  => __( 'Pending', 'yoohw-support-portal' ),
-			'spam'     => __( 'Spam', 'yoohw-support-portal' ),
-		];
-		return sprintf(
-			'<span class="yoohw-topic-status %1$s">%2$s</span>',
-			esc_attr( isset( $labels[ $status ] ) ? 'is-' . $status : '' ),
-			esc_html( $labels[ $status ] ?? $status )
-		);
-	}
-
-	public static function trash_action_button( int $id, bool $trashed, bool $reply ): string {
-		$action = $trashed ? 'restore' : 'trash';
-		if ( $reply ) {
-			$action .= '_reply';
-		}
-		$label = $trashed ? __( 'Restore', 'yoohw-support-portal' ) : ( $reply ? __( 'Trash', 'yoohw-support-portal' ) : __( 'Move to Trash', 'yoohw-support-portal' ) );
-		$class = $trashed ? 'button-link' : 'button-link button-link-delete';
-		return sprintf(
-			'<button type="submit" name="yoohw_row_action" value="%1$s" class="%2$s" formmethod="post" formaction="%3$s">%4$s</button>',
-			esc_attr( $action . ':' . $id ),
-			esc_attr( $class ),
-			esc_url( self::page_url() ),
-			esc_html( $label )
-		);
-	}
-
-	private static function sender_name( int $user_id ): string {
-		$user = get_userdata( $user_id );
-		return $user ? $user->display_name : __( 'Unknown user', 'yoohw-support-portal' );
 	}
 
 	private static function render_message( array $message ): void {

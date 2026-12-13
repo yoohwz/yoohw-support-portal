@@ -90,9 +90,9 @@ $assert( current_user_can( $capability ), 'Local administrator needs the support
 if ( 'isolated' !== $mode ) {
 	require dirname( __DIR__ ) . '/inc/class-yoohw-support-admin-topics.php';
 	$reject( [], 403 );
+	$assert( 403 === $bulk( [ 'yoohw_reply_action' => 'create' ] )[0], 'Isolated reply writes require the active storage mode.' );
 	$reject( [ 'topic_id' => '1' ], 403 );
 	$assert( 403 === $bulk( [ 'bulk_action' => 'top' ] )[0], 'The bulk handler must reject inactive storage modes.' );
-	$assert( 403 === $bulk( [ 'yoohw_reply_action' => 'create' ] )[0], 'Isolated reply writes require the active storage mode.' );
 	WP_CLI::success( "Admin topics are disabled in $mode mode." );
 	return;
 }
@@ -316,8 +316,7 @@ try {
 	$assert( 1 === YoOhw_Support_Database::count_replies( $topics[0] ), 'Topic restoration keeps an independently trashed reply hidden.' );
 	$reply_action['yoohw_row_action'] = 'restore_reply:' . $reply['id'];
 	$assert( 303 === $bulk( $reply_action )[0] && 2 === YoOhw_Support_Database::count_replies( $topics[0] ), 'Restoring a reply makes it visible again.' );
-	$row_request = [ 'yoohw_row_action' => 'trash:' . $topics[4], '_wpnonce' => $request['_wpnonce'] ];
-	$assert( 303 === $bulk( $row_request )[0] && null === YoOhw_Support_Database::get_topic_by_id( $topics[4] ), 'The individual topic row action is functional.' );
+
 	$moderated_topic = $topics[0];
 	$moderated = YoOhw_Support_Database::get_replies( $moderated_topic );
 	$other_reply = YoOhw_Support_Database::get_replies( $topics[1] )[0];
@@ -386,6 +385,8 @@ try {
 	$assert( 409 === $bulk( $create_reply )[0], 'Managers cannot reply on resolved topics.' );
 	$reject( array_merge( $detail_query, [ 'reply_editor' => 'new' ] ), 409 );
 
+	$row_request = [ 'yoohw_row_action' => 'trash:' . $topics[4], '_wpnonce' => $request['_wpnonce'] ];
+	$assert( 303 === $bulk( $row_request )[0] && null === YoOhw_Support_Database::get_topic_by_id( $topics[4] ), 'The individual topic row action is functional.' );
 	$reject( [ 'topic_id' => [ '1' ] ], 404 );
 	$reject( [ 'topic_id' => (string) PHP_INT_MAX ], 404 );
 	foreach ( [ 0, $viewers['owner'], $viewers['other'] ] as $id ) {
