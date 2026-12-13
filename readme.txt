@@ -116,6 +116,12 @@ In isolated storage, support follow-up applies after the latest approved custome
 
 A closing warning must be earlier than the auto-resolve duration. Disabling email does not disable auto-resolve. Changes apply to existing open topics, so shortening the duration, changing working days, or re-enabling auto-resolve can resolve overdue topics on a later working-day background run. Resolved topics are not reopened automatically. Background processing depends on WordPress cron, so timing may vary with the site's cron setup.
 
+= How do I export or permanently delete isolated support data? =
+
+In Support topics, **Export topics and replies (JSON)** downloads isolated conversation records for an administrator or another staff member explicitly granted export and view-all permission. The export includes messages, moderation, and Trash, so keep the file private. It contains conversation data without attachment bytes and skips deletions already pending. The JSON `complete` field reports whether the export finished reading the available records.
+
+Users with both support viewing and management permissions can use **Delete Permanently** on a trashed topic or reply. **Empty Trash** applies to the topic Trash or to trashed replies within the current topic. Review the scope and confirm before submitting. Deleting a topic also deletes its replies and the files owned by the conversation. If cleanup is interrupted, retry it from Trash.
+
 = Can visitors see dates and times in their own timezone? =
 
 Under General, Frontend date & time defaults to Site settings, using the WordPress date/time formats and timezone. Choose Visitor’s browser to format portal dates and reply times using each visitor’s browser locale and timezone, in either storage mode. Conversation pages identify the timezone; hover or focus a timestamp for the full date, timezone and UTC offset. Date-only displays stay date-only, and expanded older replies use the same format.

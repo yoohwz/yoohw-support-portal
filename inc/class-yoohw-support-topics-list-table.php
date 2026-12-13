@@ -211,6 +211,9 @@ class YoOhw_Support_Topics_List_Table extends WP_List_Table {
 		}
 		?>
 		<div class="alignleft actions">
+			<?php if ( $this->can_manage && 'trash' === $this->filters['status'] ) : ?>
+				<a class="button" href="<?php echo esc_url( YoOhw_Isolated_Data_Tools::purge_url( 'topics' ) ); ?>"><?php esc_html_e( 'Empty Trash', 'yoohw-support-portal' ); ?></a>
+			<?php endif; ?>
 			<label class="screen-reader-text" for="yoohw-topic-month"><?php esc_html_e( 'Filter by date', 'yoohw-support-portal' ); ?></label>
 			<select name="m" id="yoohw-topic-month">
 				<option value=""><?php esc_html_e( 'All dates', 'yoohw-support-portal' ); ?></option>
@@ -235,6 +238,9 @@ class YoOhw_Support_Topics_List_Table extends WP_List_Table {
 	}
 
 	protected function column_cb( $item ): string {
+		if ( ! empty( $item['purge_pending'] ) ) {
+			return '';
+		}
 		/* translators: %s: Topic title. */
 		$label = sprintf( __( 'Select %s', 'yoohw-support-portal' ), $item['title'] );
 		return sprintf( '<input type="checkbox" name="topic_ids[]" value="%1$s" aria-label="%2$s">', esc_attr( $item['id'] ), esc_attr( $label ) );
@@ -250,6 +256,9 @@ class YoOhw_Support_Topics_List_Table extends WP_List_Table {
 			case 'category':
 				return esc_html( implode( ' / ', YoOhw_Support_Controller::isolated_category_path( $item['category_id'] ) ) );
 			case 'status':
+				if ( ! empty( $item['purge_pending'] ) ) {
+					return YoOhw_Support_Admin_Topics::status_badge( 'deleting' );
+				}
 				return YoOhw_Support_Admin_Topics::status_badge( empty( $item['trashed_at'] ) ? $item['status'] : 'trash' );
 			case 'created':
 				return YoOhw_Support_Date_Time::html( $item['created_at'] );
@@ -268,7 +277,13 @@ class YoOhw_Support_Topics_List_Table extends WP_List_Table {
 			$actions['edit']  = sprintf( '<a href="%1$s">%2$s</a>', esc_url( add_query_arg( 'topic_edit', 'full', $url ) ), esc_html__( 'Edit', 'yoohw-support-portal' ) );
 			$actions['quick'] = sprintf( '<a href="%1$s">%2$s</a>', esc_url( add_query_arg( 'topic_edit', 'quick', $url ) ), esc_html__( 'Quick Edit', 'yoohw-support-portal' ) );
 		}
-		$actions[ $trashed ? 'restore' : 'trash' ] = YoOhw_Support_Admin_Topics::trash_action_button( $item['id'], $trashed, false );
+		$pending = ! empty( $item['purge_pending'] );
+		if ( ! $pending ) {
+			$actions[ $trashed ? 'restore' : 'trash' ] = YoOhw_Support_Admin_Topics::trash_action_button( $item['id'], $trashed, false );
+		}
+		if ( $trashed ) {
+			$actions['delete'] = sprintf( '<a href="%1$s">%2$s</a>', esc_url( YoOhw_Isolated_Data_Tools::purge_url( 'topic', $item['id'] ) ), esc_html( $pending ? __( 'Retry cleanup', 'yoohw-support-portal' ) : __( 'Delete Permanently', 'yoohw-support-portal' ) ) );
+		}
 		return $this->row_actions( $actions );
 	}
 }

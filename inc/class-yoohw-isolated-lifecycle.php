@@ -46,7 +46,7 @@ class YoOhw_Isolated_Lifecycle extends YoOhw_Support_Email_Template {
 				return;
 			}
 			[ $ids, $until ] = $batch;
-			$can_resolve = YoOhw_Support_Database::lifecycle_is_transactional();
+			$can_resolve = YoOhw_Support_Database::isolated_tables_are_transactional();
 			foreach ( $ids as $id ) {
 				self::process_topic( (int) $id, $can_resolve );
 			}

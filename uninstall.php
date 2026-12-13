@@ -24,6 +24,7 @@ delete_option( 'yoohw_support_post_status_version' );
 $yoohw_support_capabilities = [
 	'yoohw_support_view_all_topics',
 	'yoohw_support_manage_topics',
+	'yoohw_support_export_topics',
 	'yoohw_support_manage_categories',
 	'yoohw_support_view_customers',
 	'yoohw_support_manage_settings',
