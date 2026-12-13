@@ -27,7 +27,7 @@ class YoOhw_Support_Admin_Topics {
 			&& function_exists( 'wp_register_icon' ) ) {
 			$collection = 'yoohw-support-portal';
 			$icon_name  = $collection . '/support-inbox';
-			$label      = __( 'Support Topics', 'yoohw-support-portal' );
+			$label      = __( 'Support topics', 'yoohw-support-portal' );
 
 			if ( wp_register_icon_collection( $collection, [ 'label' => $label, 'public' => false ] )
 				&& wp_register_icon( $icon_name, [ 'label' => $label, 'content' => $svg ] ) ) {
@@ -40,12 +40,13 @@ class YoOhw_Support_Admin_Topics {
 
 	public static function register_menu(): void {
 		add_menu_page(
-			__( 'Support Topics', 'yoohw-support-portal' ),
-			__( 'Support Topics', 'yoohw-support-portal' ),
+			__( 'Support topics', 'yoohw-support-portal' ),
+			__( 'Support topics', 'yoohw-support-portal' ),
 			YoOhw_Support_Capabilities::VIEW_ALL_TOPICS,
 			self::PAGE_SLUG,
 			[ __CLASS__, 'render_page' ],
-			self::menu_icon()
+			self::menu_icon(),
+			26
 		);
 		add_action( 'load-' . get_plugin_page_hookname( self::PAGE_SLUG, '' ), [ __CLASS__, 'handle_form_submission' ] );
 		add_action( 'admin_enqueue_scripts', [ __CLASS__, 'enqueue_styles' ] );
@@ -543,7 +544,7 @@ class YoOhw_Support_Admin_Topics {
 		$category = implode( ' / ', YoOhw_Support_Controller::isolated_category_path( $topic['category_id'] ) );
 		?>
 		<div class="wrap yoohw-topic-detail">
-			<p><a href="<?php echo esc_url( self::page_url() ); ?>"><?php esc_html_e( 'Back to Support Topics', 'yoohw-support-portal' ); ?></a></p>
+			<p><a href="<?php echo esc_url( self::page_url() ); ?>"><?php esc_html_e( 'Back to support topics', 'yoohw-support-portal' ); ?></a></p>
 			<?php if ( $can_manage ) : ?>
 				<form method="post" action="<?php echo esc_url( self::page_url() ); ?>">
 					<?php wp_nonce_field( 'bulk-yoohw-support-topics' ); ?>
