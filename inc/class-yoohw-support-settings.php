@@ -821,6 +821,12 @@ class YoOhw_Support_Settings {
 			<?php endforeach; ?>
 		</fieldset>
 		<p class="description"><?php esc_html_e( 'After switching storage modes, configure attachments, Working days, and lifecycle automation for the selected mode.', 'yoohw-support-portal' ); ?></p>
+		<?php if ( self::uses_isolated_storage() && current_user_can( YoOhw_Support_Capabilities::MANAGE_CATEGORIES ) ) : ?>
+			<p class="description">
+				<?php esc_html_e( 'New isolated topics use dedicated support categories. Set their access methods in Support topics.', 'yoohw-support-portal' ); ?>
+				<a href="<?php echo esc_url( admin_url( YoOhw_Support_Categories::MENU ) ); ?>"><?php esc_html_e( 'Manage support categories', 'yoohw-support-portal' ); ?></a>
+			</p>
+		<?php endif; ?>
 		<?php
 	}
 

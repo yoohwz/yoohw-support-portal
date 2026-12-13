@@ -25,7 +25,10 @@ $settings_filter = static function () use ( &$mode, &$show_working_days, &$days,
 	return array_merge( $settings, [
 		'dedicated_portal_mode' => $mode,
 		'enable_page_ui' => '0',
+		'allow_topic_attachments' => '1',
+		'isolated_allow_topic_attachments' => '0',
 		'show_working_days' => $show_working_days,
+		'isolated_show_working_days' => '0',
 		'working_days' => $days,
 	] );
 };
@@ -64,6 +67,15 @@ try {
 
 	foreach ( [ 'wordpress', 'isolated' ] as $mode ) {
 		$assert( 'wordpress' === $mode || YoOhw_Support_Database::tables_exist(), 'Isolated tables must already exist.' );
+		if ( 'isolated' === $mode ) {
+			if ( ! taxonomy_exists( YoOhw_Support_Categories::TAXONOMY ) ) {
+				YoOhw_Support_Categories::register();
+			}
+			$term = wp_insert_term( $prefix, YoOhw_Support_Categories::TAXONOMY );
+			$assert( ! is_wp_error( $term ), 'Create a dedicated category for the isolated composer.' );
+			$isolated_term = (int) $term['term_id'];
+			update_term_meta( $isolated_term, YoOhw_Support_Categories::POLICY, [ 'parent' => 0, 'type' => 'access_code', 'code' => '', 'roles' => [] ] );
+		}
 		wp_dequeue_style( 'yoohw-support-attachments' );
 		wp_dequeue_script( 'yoohw-support-attachments' );
 		YoOhw_Support_Assets::enqueue_frontend();
@@ -125,7 +137,7 @@ try {
 				$assert( false !== $position && $position < strpos( $form, 'id="yoohw_post_title"' ), 'Working days appear before the first field.' );
 				$assert( false !== strpos( $form, 'Monday–Friday (' . esc_html( wp_timezone_string() ) . ')' ), 'The notice shows the selected days and site timezone.' );
 			} else {
-				$assert( false === $position, 'Isolated storage hides the notice even when enabled.' );
+				$assert( false === $position, 'Isolated storage ignores the native Working days setting.' );
 			}
 		}
 		if ( 'wordpress' === $mode ) {
@@ -173,6 +185,9 @@ try {
 	$assert( wp_style_is( 'yoohw-support-portal-ui', 'enqueued' ) && wp_script_is( 'yoohw-support-portal-ui', 'enqueued' ), 'Shortcodes enqueue UI assets.' );
 	WP_CLI::log( "theme-shortcodes-ok: $checks checks (both storage modes)" );
 } finally {
+	if ( isset( $isolated_term ) ) {
+		wp_delete_term( $isolated_term, YoOhw_Support_Categories::TAXONOMY );
+	}
 	wp_set_current_user( $original_user );
 	remove_filter( 'pre_option_' . YoOhw_Support_Settings::OPTION_NAME, $settings_filter );
 	global $wpdb;

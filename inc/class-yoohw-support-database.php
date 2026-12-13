@@ -694,6 +694,22 @@ class YoOhw_Support_Database {
 		];
 	}
 
+	/** Legacy Post categories still referenced by isolated topics visible to this viewer. */
+	public static function legacy_category_ids( int $user_id, bool $view_all, bool $include_trash ): array {
+		global $wpdb;
+
+		if ( ( ! $view_all && ! $user_id ) || ! self::schema_is_ready() ) {
+			return [];
+		}
+
+		$table = esc_sql( self::topics_table() );
+		$sql   = "SELECT DISTINCT t.category_id FROM {$table} t
+			INNER JOIN {$wpdb->term_taxonomy} tt ON tt.term_id = t.category_id AND tt.taxonomy = 'category'
+			WHERE t.purge_pending = 0 AND ( %d = 1 OR t.trashed_at IS NULL ) AND ( %d = 1 OR t.author_id = %d )";
+		// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- Only prefix-derived table names are interpolated above.
+		return array_map( 'intval', $wpdb->get_col( $wpdb->prepare( $sql, (int) $include_trash, (int) $view_all, $user_id ) ) );
+	}
+
 	/** Available topic months in the site timezone, where the list dates are displayed. */
 	public static function topic_creation_months( bool $trashed = false ): array {
 		global $wpdb;

@@ -84,7 +84,17 @@ try {
 	$old_content = get_post( $legacy )->post_content;
 	foreach ( [ 'wordpress', 'isolated' ] as $mode ) {
 		$settings['dedicated_portal_mode'] = $mode;
-		$_POST = wp_slash( [ 'yoohw_post_title' => $prefix . '-' . $mode, 'yoohw_post_category' => $category, 'yoohw_post_content' => $raw, 'yoohw_submit_post_nonce' => wp_create_nonce( 'yoohw_submit_post' ) ] );
+		$submit_category = $category;
+		if ( 'isolated' === $mode ) {
+			if ( ! taxonomy_exists( YoOhw_Support_Categories::TAXONOMY ) ) {
+				YoOhw_Support_Categories::register();
+			}
+			$term = wp_insert_term( $prefix, YoOhw_Support_Categories::TAXONOMY );
+			$assert( ! is_wp_error( $term ), 'Synthetic isolated category.' );
+			$isolated_term = $submit_category = (int) $term['term_id'];
+			update_term_meta( $isolated_term, YoOhw_Support_Categories::POLICY, [ 'parent' => 0, 'type' => 'access_code', 'code' => '', 'roles' => [] ] );
+		}
+		$_POST = wp_slash( [ 'yoohw_post_title' => $prefix . '-' . $mode, 'yoohw_post_category' => (string) $submit_category, 'yoohw_post_content' => $raw, 'yoohw_submit_post_nonce' => wp_create_nonce( 'yoohw_submit_post' ) ] );
 		$_REQUEST = $_POST;
 		$expect_status( [ 'YoOhw_Form_Handler', 'handle_post_submission' ], 302 );
 		if ( 'wordpress' === $mode ) {
@@ -123,7 +133,7 @@ try {
 			$expect_status( [ 'YoOhw_Support_Controller', 'handle_isolated_reply_submission' ], 403 );
 		}
 		foreach ( [ '<p>&nbsp;<br></p>', '<p>Text</p><img src="https://example.invalid/pixel">' ] as $bad_content ) {
-			$_POST = wp_slash( [ 'yoohw_post_title' => $prefix . '-rejected', 'yoohw_post_category' => $category, 'yoohw_post_content' => $bad_content, 'yoohw_submit_post_nonce' => wp_create_nonce( 'yoohw_submit_post' ) ] ); $_REQUEST = $_POST;
+			$_POST = wp_slash( [ 'yoohw_post_title' => $prefix . '-rejected', 'yoohw_post_category' => (string) $submit_category, 'yoohw_post_content' => $bad_content, 'yoohw_submit_post_nonce' => wp_create_nonce( 'yoohw_submit_post' ) ] ); $_REQUEST = $_POST;
 			$expect_status( [ 'YoOhw_Form_Handler', 'handle_post_submission' ], 400 );
 		}
 		$_POST = [ 'yoohw_post_title' => $prefix, 'yoohw_post_category' => $category, 'yoohw_post_content' => $raw ]; $_REQUEST = $_POST;
@@ -138,6 +148,7 @@ try {
 	foreach ( $posts as $id ) { wp_delete_post( $id, true ); }
 	foreach ( $isolated as $id ) { $wpdb->delete( YoOhw_Support_Database::replies_table(), [ 'topic_id' => $id ], [ '%d' ] ); $wpdb->delete( YoOhw_Support_Database::topics_table(), [ 'id' => $id ], [ '%d' ] ); }
 	if ( $category ) { wp_delete_term( $category, 'category' ); }
+	if ( isset( $isolated_term ) ) { wp_delete_term( $isolated_term, YoOhw_Support_Categories::TAXONOMY ); }
 	wp_set_current_user( $original_user ); foreach ( $users as $id ) { wp_delete_user( $id ); }
 	$_POST = $original_post; $_REQUEST = $original_request; $_SERVER['REQUEST_METHOD'] = $original_method; $_FILES = $original_files;
 	remove_filter( 'pre_option_' . YoOhw_Support_Settings::OPTION_NAME, $settings_read ); remove_filter( 'pre_wp_mail', $mail, PHP_INT_MAX ); remove_filter( 'wp_redirect', $redirect, -999 ); remove_filter( 'wp_die_handler', $die, 999 ); remove_action( 'wp_insert_post', $track, 10 );

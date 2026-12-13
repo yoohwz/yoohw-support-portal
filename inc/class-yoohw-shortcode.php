@@ -78,15 +78,15 @@ class YoOhw_Shortcode {
 	 * - Access code mode: no access_code means public; otherwise user must have it.
 	 * - User role mode: no role means public; otherwise user must have one selected role.
 	 */
-	public static function user_can_access_category( array $user_codes, int $term_id, int $user_id = 0 ) : bool {
-		$access_type = function_exists( 'yoohw_category_get_access_type' )
+	public static function user_can_access_category( array $user_codes, int $term_id, int $user_id = 0, ?array $policy = null ) : bool {
+		$access_type = $policy['type'] ?? ( function_exists( 'yoohw_category_get_access_type' )
 			? yoohw_category_get_access_type( $term_id )
-			: 'access_code';
+			: 'access_code' );
 
 		if ( 'user_role' === $access_type ) {
-			$allowed_roles = function_exists( 'yoohw_category_get_access_roles' )
+			$allowed_roles = $policy['roles'] ?? ( function_exists( 'yoohw_category_get_access_roles' )
 				? yoohw_category_get_access_roles( $term_id )
-				: [];
+				: [] );
 
 			if ( empty( $allowed_roles ) ) {
 				return true;
@@ -102,7 +102,7 @@ class YoOhw_Shortcode {
 			return (bool) array_intersect( $allowed_roles, (array) $user->roles );
 		}
 
-		$cat_code = get_term_meta( $term_id, 'yoohw_support_access_code', true );
+		$cat_code = $policy['code'] ?? get_term_meta( $term_id, 'yoohw_support_access_code', true );
 		$cat_code = is_string( $cat_code ) ? trim( $cat_code ) : '';
 
 		// Public category if no code configured

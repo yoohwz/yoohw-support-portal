@@ -4,14 +4,33 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
-add_action( 'category_add_form_fields', 'yoohw_category_add_access_code_field' );
+foreach ( [ 'category', YoOhw_Support_Categories::TAXONOMY ] as $yoohw_taxonomy ) {
+	add_action( $yoohw_taxonomy . '_add_form_fields', 'yoohw_category_add_access_code_field' );
+	add_action( $yoohw_taxonomy . '_edit_form_fields', 'yoohw_category_edit_access_code_field', 10, 2 );
+	add_action( 'created_' . $yoohw_taxonomy, static function ( $term_id ) use ( $yoohw_taxonomy ) {
+		yoohw_category_save_access_code( $term_id, $yoohw_taxonomy, 0 );
+	} );
+	add_action( 'edited_' . $yoohw_taxonomy, static function ( $term_id ) use ( $yoohw_taxonomy ) {
+		yoohw_category_save_access_code( $term_id, $yoohw_taxonomy, (int) $term_id );
+	} );
+}
+unset( $yoohw_taxonomy );
+
+function yoohw_category_can_manage_access( string $taxonomy ): bool {
+	return YoOhw_Support_Categories::active_taxonomy() === $taxonomy
+		&& current_user_can( YoOhw_Support_Capabilities::MANAGE_CATEGORIES );
+}
+
 function yoohw_category_add_access_code_field( $taxonomy ) {
+	if ( ! yoohw_category_can_manage_access( $taxonomy ) ) {
+		return;
+	}
 	$access_type = 'access_code';
 	$access_code = '';
 	$roles       = [];
 	?>
 	<div class="form-field yoohw-category-access-row">
-		<?php wp_nonce_field( 'yoohw_save_category_access', 'yoohw_category_access_nonce' ); ?>
+		<?php wp_nonce_field( 'yoohw_save_category_access_' . $taxonomy . '_0', 'yoohw_category_access_nonce', false ); ?>
 		<label for="yoohw_access_type"><?php esc_html_e( 'Access method', 'yoohw-support-portal' ); ?></label>
 		<?php yoohw_category_render_access_type_select( $access_type ); ?>
 		<p class="description"><?php esc_html_e( 'Choose how users are allowed to access and post in this category.', 'yoohw-support-portal' ); ?></p>
@@ -31,20 +50,33 @@ function yoohw_category_add_access_code_field( $taxonomy ) {
 	<?php
 }
 
-add_action( 'category_edit_form_fields', 'yoohw_category_edit_access_code_field', 10, 2 );
 function yoohw_category_edit_access_code_field( $term, $taxonomy ) {
-	$access_code = get_term_meta( $term->term_id, 'yoohw_support_access_code', true );
-	$access_type = yoohw_category_get_access_type( (int) $term->term_id );
-	$roles       = yoohw_category_get_access_roles( (int) $term->term_id );
+	if ( ! yoohw_category_can_manage_access( $taxonomy ) ) {
+		return;
+	}
+	$isolated = YoOhw_Support_Categories::TAXONOMY === $taxonomy;
+	if ( $isolated ) {
+		$policy      = YoOhw_Support_Categories::policy( $term, false );
+		$access_type = $policy['type'] ?? 'access_code';
+		$access_code = $policy['code'] ?? '';
+		$roles       = $policy['roles'] ?? [];
+	} else {
+		$access_code = get_term_meta( $term->term_id, 'yoohw_support_access_code', true );
+		$access_type = yoohw_category_get_access_type( (int) $term->term_id );
+		$roles       = yoohw_category_get_access_roles( (int) $term->term_id );
+	}
 	?>
 	<tr class="form-field yoohw-category-access-row">
 		<th scope="row">
 			<label for="yoohw_access_type"><?php esc_html_e( 'Access method', 'yoohw-support-portal' ); ?></label>
 		</th>
 		<td>
-			<?php wp_nonce_field( 'yoohw_save_category_access', 'yoohw_category_access_nonce' ); ?>
+			<?php wp_nonce_field( 'yoohw_save_category_access_' . $taxonomy . '_' . $term->term_id, 'yoohw_category_access_nonce', false ); ?>
 			<?php yoohw_category_render_access_type_select( $access_type ); ?>
 			<p class="description"><?php esc_html_e( 'Choose how users are allowed to access and post in this category.', 'yoohw-support-portal' ); ?></p>
+			<?php if ( $isolated && ! YoOhw_Support_Categories::policy( $term ) ) : ?>
+				<p class="description"><?php esc_html_e( 'This category is unavailable until you save a valid access method.', 'yoohw-support-portal' ); ?></p>
+			<?php endif; ?>
 		</td>
 	</tr>
 
@@ -63,32 +95,39 @@ function yoohw_category_edit_access_code_field( $term, $taxonomy ) {
 			<label for="yoohw_access_roles"><?php esc_html_e( 'User roles', 'yoohw-support-portal' ); ?></label>
 		</th>
 		<td>
-			<?php yoohw_category_render_roles_select( $roles ); ?>
+			<?php yoohw_category_render_roles_select( $roles, $isolated ); ?>
 			<p class="description"><?php esc_html_e( 'Users with any selected role can access and post in this category. Leave empty to allow all logged-in users.', 'yoohw-support-portal' ); ?></p>
 		</td>
 	</tr>
 	<?php
 }
 
-add_action( 'created_category', 'yoohw_category_save_access_code', 10, 2 );
-add_action( 'edited_category',  'yoohw_category_save_access_code', 10, 2 );
-
-function yoohw_category_save_access_code( $term_id, $tt_id ) {
-	if ( ! current_user_can( YoOhw_Support_Capabilities::MANAGE_CATEGORIES ) ) {
+function yoohw_category_save_access_code( $term_id, string $taxonomy, int $nonce_term ) {
+	if ( ! yoohw_category_can_manage_access( $taxonomy ) || ! current_user_can( 'edit_term', $term_id ) ) {
 		return;
 	}
 
 	if (
 		empty( $_POST['yoohw_category_access_nonce'] ) ||
+		! is_string( $_POST['yoohw_category_access_nonce'] ) ||
 		! wp_verify_nonce(
 			sanitize_text_field( wp_unslash( $_POST['yoohw_category_access_nonce'] ) ),
-			'yoohw_save_category_access'
+			'yoohw_save_category_access_' . $taxonomy . '_' . $nonce_term
 		)
 	) {
 		return;
 	}
 
-	$access_type = isset( $_POST['yoohw_access_type'] ) ? sanitize_key( wp_unslash( $_POST['yoohw_access_type'] ) ) : 'access_code';
+	$access_type = isset( $_POST['yoohw_access_type'] ) && is_string( $_POST['yoohw_access_type'] )
+		? sanitize_key( wp_unslash( $_POST['yoohw_access_type'] ) ) : '';
+
+	if ( YoOhw_Support_Categories::TAXONOMY === $taxonomy ) {
+		$term = get_term( $term_id, $taxonomy );
+		if ( $term instanceof WP_Term ) {
+			yoohw_category_save_isolated_policy( $term, $access_type );
+		}
+		return;
+	}
 
 	if ( ! array_key_exists( $access_type, yoohw_category_access_types() ) ) {
 		$access_type = 'access_code';
@@ -96,7 +135,7 @@ function yoohw_category_save_access_code( $term_id, $tt_id ) {
 
 	update_term_meta( $term_id, 'yoohw_access_type', $access_type );
 
-	if ( isset( $_POST['yoohw_support_access_code'] ) ) {
+	if ( isset( $_POST['yoohw_support_access_code'] ) && is_string( $_POST['yoohw_support_access_code'] ) ) {
 		update_term_meta(
 			$term_id,
 			'yoohw_support_access_code',
@@ -113,6 +152,35 @@ function yoohw_category_save_access_code( $term_id, $tt_id ) {
 		delete_term_meta( $term_id, 'yoohw_access_roles' );
 	} else {
 		update_term_meta( $term_id, 'yoohw_access_roles', $roles );
+	}
+}
+
+function yoohw_category_save_isolated_policy( WP_Term $term, string $access_type ): void {
+	// phpcs:disable WordPress.Security.NonceVerification.Missing -- The shared save hook already checks the capability and term-specific nonce.
+	$parent = isset( $_POST['parent'] ) && is_string( $_POST['parent'] ) ? sanitize_text_field( wp_unslash( $_POST['parent'] ) ) : '';
+	$code   = isset( $_POST['yoohw_support_access_code'] ) && is_string( $_POST['yoohw_support_access_code'] )
+		? sanitize_text_field( wp_unslash( $_POST['yoohw_support_access_code'] ) ) : null;
+	// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Slugs are checked against current or already configured role keys below.
+	$roles = isset( $_POST['yoohw_access_roles'] ) ? wp_unslash( $_POST['yoohw_access_roles'] ) : [];
+	// phpcs:enable WordPress.Security.NonceVerification.Missing
+	$previous        = YoOhw_Support_Categories::policy( $term, false );
+	$allowed_roles   = array_merge( array_keys( yoohw_category_role_options() ), $previous['roles'] ?? [] );
+	if ( (string) $term->parent !== $parent || null === $code
+		|| ! array_key_exists( $access_type, yoohw_category_access_types() )
+		|| ! is_array( $roles ) || array_filter( $roles, 'is_string' ) !== $roles
+		|| array_diff( $roles, $allowed_roles ) ) {
+		wp_die( esc_html__( 'The support category access method could not be saved. Review the category and try again.', 'yoohw-support-portal' ), '', [ 'response' => 400, 'back_link' => true ] );
+	}
+
+	$policy = [
+		'parent' => (int) $term->parent,
+		'type'   => $access_type,
+		'code'   => $code,
+		'roles'  => array_values( array_unique( $roles ) ),
+	];
+	update_term_meta( $term->term_id, YoOhw_Support_Categories::POLICY, wp_slash( $policy ) );
+	if ( $policy !== YoOhw_Support_Categories::policy( $term ) ) {
+		wp_die( esc_html__( 'The support category access method could not be saved. Review the category and try again.', 'yoohw-support-portal' ), '', [ 'response' => 409, 'back_link' => true ] );
 	}
 }
 
@@ -147,7 +215,7 @@ function yoohw_category_sanitize_access_roles( $roles ): array {
 	$clean         = [];
 
 	foreach ( $roles as $role ) {
-		$role = sanitize_key( (string) $role );
+		$role = is_string( $role ) ? sanitize_key( $role ) : '';
 
 		if ( in_array( $role, $allowed_roles, true ) ) {
 			$clean[] = $role;
@@ -182,8 +250,14 @@ function yoohw_category_render_access_type_select( string $selected ): void {
 	<?php
 }
 
-function yoohw_category_render_roles_select( array $selected_roles ): void {
-	$selected_roles = yoohw_category_sanitize_access_roles( $selected_roles );
+function yoohw_category_render_roles_select( array $selected_roles, bool $keep_missing = false ): void {
+	$options = yoohw_category_role_options();
+	if ( $keep_missing ) {
+		foreach ( array_diff( $selected_roles, array_keys( $options ) ) as $role ) {
+			/* translators: %s: Slug of a WordPress role that no longer exists. */
+			$options[ $role ] = sprintf( __( 'Removed role (%s)', 'yoohw-support-portal' ), $role );
+		}
+	}
 	?>
 	<select
 		name="yoohw_access_roles[]"
@@ -192,7 +266,7 @@ function yoohw_category_render_roles_select( array $selected_roles ): void {
 		multiple="multiple"
 		data-placeholder="<?php esc_attr_e( 'Select user roles', 'yoohw-support-portal' ); ?>"
 	>
-		<?php foreach ( yoohw_category_role_options() as $role_key => $role_label ) : ?>
+		<?php foreach ( $options as $role_key => $role_label ) : ?>
 			<option value="<?php echo esc_attr( $role_key ); ?>" <?php selected( in_array( $role_key, $selected_roles, true ) ); ?>>
 				<?php echo esc_html( $role_label ); ?>
 			</option>
@@ -223,7 +297,7 @@ add_action( 'admin_enqueue_scripts', 'yoohw_category_access_enqueue_admin_assets
 function yoohw_category_access_enqueue_admin_assets(): void {
 	$screen = function_exists( 'get_current_screen' ) ? get_current_screen() : null;
 
-	if ( ! $screen || 'category' !== ( $screen->taxonomy ?? '' ) ) {
+	if ( ! $screen || ! yoohw_category_can_manage_access( $screen->taxonomy ?? '' ) ) {
 		return;
 	}
 

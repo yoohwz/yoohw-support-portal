@@ -31,6 +31,8 @@ The two supported storage modes are independent sources of support conversation 
 
 Switching the configured mode must not implicitly migrate, merge, rewrite or delete the inactive dataset unless a separately approved migration task explicitly defines rollback and failure behavior.
 
+New isolated topics use a dedicated taxonomy with no attachment to WordPress posts, public archive or REST exposure. Category codes and roles control intake and category choices. They do not grant access to conversations owned by other users. An isolated access policy must match its term's parent, and every ancestor must have a valid policy. A missing or mismatched policy fails closed. Post categories previously referenced by isolated topics are retained as historical assignments. Removing a support category leaves the topic and replies intact.
+
 Schema/upgrade changes are CONTROLLED. Preserve existing data on failed or partial upgrade paths and avoid creating destructive cleanup as a side effect of ordinary activation/configuration.
 
 Isolated reply moderation adds an approved, pending, or spam state independent of Trash. Portal conversations and counts include approved replies on active topics only. A rollback after using moderation must still enforce this rule. Keep the isolated portal unavailable if recovery temporarily requires a build that predates schema version 4.

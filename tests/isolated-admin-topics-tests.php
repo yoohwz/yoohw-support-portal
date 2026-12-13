@@ -40,6 +40,9 @@ $bulk = static function ( array $data, string $method = 'POST' ): array {
 require_once ABSPATH . 'wp-admin/includes/admin.php';
 require dirname( __DIR__ ) . '/yoohw-support-portal.php';
 yoohw_support_portal_init();
+if ( 'isolated' === $mode ) {
+	YoOhw_Support_Categories::register();
+}
 
 $assert = static function ( bool $condition, string $message ): void {
 	if ( ! $condition ) {
@@ -130,9 +133,12 @@ try {
 	$assert( false !== has_action( 'load-' . $entry[5], [ 'YoOhw_Support_Admin_Topics', 'handle_form_submission' ] ), 'Bulk POST handling must be scoped to the list screen.' );
 
 	$assert( str_contains( $read( [ 's' => $token ] ), 'No topics found.' ), 'An empty search has a clear empty state.' );
-	$category_id = (int) get_option( 'default_category' );
+	$term = wp_insert_term( $token, YoOhw_Support_Categories::TAXONOMY );
+	$assert( ! is_wp_error( $term ), 'Create a dedicated support category.' );
+	$category_id = (int) $term['term_id'];
+	update_term_meta( $category_id, YoOhw_Support_Categories::POLICY, [ 'parent' => 0, 'type' => 'access_code', 'code' => '', 'roles' => [] ] );
 	$option_ids  = array_map( static function ( array $option ): int { return (int) $option['term']->term_id; }, YoOhw_Support_Controller::topic_category_filter_options() );
-	$assert( in_array( $category_id, $option_ids, true ), 'Use the accessible default category on the Local test site.' );
+	$assert( in_array( $category_id, $option_ids, true ), 'Use the accessible dedicated category.' );
 	$topics = [];
 	for ( $index = 1; $index <= 21; ++$index ) {
 		$id = YoOhw_Support_Database::create_topic(

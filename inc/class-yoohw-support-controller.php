@@ -729,29 +729,27 @@ class YoOhw_Support_Controller {
 		}
 
 		$codes    = [];
-		$term_ids = get_terms(
+		$taxonomy = YoOhw_Support_Categories::active_taxonomy();
+		$terms    = get_terms(
 			[
-				'taxonomy'   => 'category',
+				'taxonomy'   => $taxonomy,
 				'hide_empty' => false,
-				'fields'     => 'ids',
 			]
 		);
 
-		if ( is_wp_error( $term_ids ) ) {
+		if ( is_wp_error( $terms ) ) {
 			return $codes;
 		}
 
-		foreach ( $term_ids as $term_id ) {
-			$term_id     = absint( $term_id );
-			$access_type = function_exists( 'yoohw_category_get_access_type' )
-				? yoohw_category_get_access_type( $term_id )
-				: 'access_code';
-
-			if ( 'access_code' !== $access_type ) {
-				continue;
+		foreach ( $terms as $term ) {
+			if ( YoOhw_Support_Categories::TAXONOMY === $taxonomy ) {
+				$policy = YoOhw_Support_Categories::policy( $term );
+				$code   = 'access_code' === ( $policy['type'] ?? '' ) && YoOhw_Support_Categories::allows( $term, [], 0, true )
+					? $policy['code'] : '';
+			} else {
+				$code = 'access_code' === yoohw_category_get_access_type( $term->term_id )
+					? trim( (string) get_term_meta( $term->term_id, 'yoohw_support_access_code', true ) ) : '';
 			}
-
-			$code = trim( (string) get_term_meta( $term_id, 'yoohw_support_access_code', true ) );
 
 			if ( '' !== $code ) {
 				$codes[] = $code;
@@ -1084,7 +1082,29 @@ class YoOhw_Support_Controller {
 		$user_access_codes   = YoOhw_Shortcode::get_user_access_codes( $user_id );
 		$is_admin            = current_user_can( YoOhw_Support_Capabilities::MANAGE_CATEGORIES );
 
-		$categories = self::get_available_categories( $user_access_codes, $is_admin, $user_id );
+		if ( YoOhw_Support_Settings::uses_isolated_storage() ) {
+			$categories = [];
+			foreach ( self::topic_category_filter_options( false ) as $option ) {
+				if ( YoOhw_Shortcode::topic_category_selectable( $option['term']->term_id, $user_id, $is_admin ) ) {
+					$categories[] = $option + [ 'children' => [] ];
+				}
+			}
+			if ( ! $categories ) {
+				return self::render_template(
+					'status',
+					[
+						'icon'        => 'message-square',
+						'title'       => __( 'No support categories are available.', 'yoohw-support-portal' ),
+						'description' => $is_admin
+							? __( 'Create a support category and set its access method to accept new topics.', 'yoohw-support-portal' )
+							: __( 'Contact the support team if you need access to a category.', 'yoohw-support-portal' ),
+						'actions'     => $is_admin ? [ [ 'label' => __( 'Manage support categories', 'yoohw-support-portal' ), 'url' => admin_url( YoOhw_Support_Categories::MENU ) ] ] : [],
+					]
+				);
+			}
+		} else {
+			$categories = self::get_available_categories( $user_access_codes, $is_admin, $user_id );
+		}
 		$settings   = YoOhw_Support_Settings::get();
 
 		ob_start();
@@ -1131,7 +1151,7 @@ class YoOhw_Support_Controller {
 								<option value="<?php echo esc_attr( $child->term_id ); ?>">- <?php echo esc_html( $child->name ); ?></option>
 							<?php endforeach; ?>
 						<?php else : ?>
-							<option value="<?php echo esc_attr( $category['term']->term_id ); ?>"><?php echo esc_html( $category['term']->name ); ?></option>
+							<option value="<?php echo esc_attr( $category['term']->term_id ); ?>"><?php echo esc_html( $category['label'] ?? $category['term']->name ); ?></option>
 						<?php endif; ?>
 					<?php endforeach; ?>
 				</select>
@@ -1767,25 +1787,11 @@ class YoOhw_Support_Controller {
 	}
 
 	public static function isolated_category_path( int $category_id ): array {
-		$term = get_term( $category_id, 'category' );
-
+		$term = get_term( $category_id, YoOhw_Support_Categories::TAXONOMY );
 		if ( ! $term instanceof WP_Term ) {
-			return [ __( 'Uncategorized', 'yoohw-support-portal' ) ];
+			$term = get_term( $category_id, 'category' );
 		}
-
-		$path = [];
-
-		foreach ( array_reverse( get_ancestors( $term->term_id, 'category', 'taxonomy' ) ) as $ancestor_id ) {
-			$ancestor = get_term( $ancestor_id, 'category' );
-
-			if ( $ancestor instanceof WP_Term ) {
-				$path[] = $ancestor->name;
-			}
-		}
-
-		$path[] = $term->name;
-
-		return $path;
+		return $term instanceof WP_Term ? self::category_term_path( $term ) : [ __( 'Uncategorized', 'yoohw-support-portal' ) ];
 	}
 
 	public static function handle_isolated_reply_submission(): void {
@@ -1949,24 +1955,32 @@ class YoOhw_Support_Controller {
 		return $output;
 	}
 
-	public static function topic_category_filter_options(): array {
+	public static function topic_category_filter_options( bool $include_legacy = true ): array {
 		$user_id            = get_current_user_id();
 		$user_codes         = YoOhw_Shortcode::get_user_access_codes( $user_id );
 		$manage_categories  = current_user_can( YoOhw_Support_Capabilities::MANAGE_CATEGORIES );
 		$options            = [];
 		$allowed_by_id      = [];
 		$children_by_parent = [];
+		$taxonomy           = YoOhw_Support_Categories::active_taxonomy();
 		$categories         = get_terms(
 			[
-				'taxonomy'   => 'category',
+				'taxonomy'   => $taxonomy,
 				'hide_empty' => false,
 				'orderby'    => 'name',
 				'order'      => 'ASC',
 			]
 		);
 
-		if ( is_wp_error( $categories ) || empty( $categories ) ) {
-			return [];
+		$categories = is_array( $categories ) ? $categories : [];
+		if ( YoOhw_Support_Categories::TAXONOMY === $taxonomy && $include_legacy ) {
+			$view_all   = current_user_can( YoOhw_Support_Capabilities::VIEW_ALL_TOPICS );
+			$view_trash = is_admin() && $view_all && current_user_can( YoOhw_Support_Capabilities::MANAGE_TOPICS );
+			$legacy_ids = YoOhw_Support_Database::legacy_category_ids( $user_id, $view_all, $view_trash );
+			if ( $legacy_ids ) {
+				$legacy = get_terms( [ 'taxonomy' => 'category', 'include' => $legacy_ids, 'hide_empty' => false ] );
+				$categories = array_merge( $categories, is_array( $legacy ) ? $legacy : [] );
+			}
 		}
 
 		foreach ( $categories as $category ) {
@@ -1978,11 +1992,9 @@ class YoOhw_Support_Controller {
 				$children_by_parent[ (int) $category->parent ][] = (int) $category->term_id;
 			}
 
-			$allowed_by_id[ (int) $category->term_id ] = $manage_categories || YoOhw_Shortcode::user_can_access_category_effective(
-				$user_codes,
-				(int) $category->term_id,
-				$user_id
-			);
+			$allowed_by_id[ (int) $category->term_id ] = YoOhw_Support_Categories::TAXONOMY === $category->taxonomy
+				? YoOhw_Support_Categories::allows( $category, $user_codes, $user_id, $manage_categories )
+				: $manage_categories || YoOhw_Shortcode::user_can_access_category_effective( $user_codes, (int) $category->term_id, $user_id );
 		}
 
 		foreach ( $categories as $category ) {
@@ -1996,13 +2008,18 @@ class YoOhw_Support_Controller {
 				continue;
 			}
 
-			if ( self::category_has_allowed_children( $term_id, $children_by_parent, $allowed_by_id ) ) {
+			if ( 'category' === $taxonomy && self::category_has_allowed_children( $term_id, $children_by_parent, $allowed_by_id ) ) {
 				continue;
 			}
 
+			$label = implode( ' > ', array_filter( array_map( 'trim', self::category_term_path( $category ) ) ) );
+			if ( $taxonomy !== $category->taxonomy ) {
+				/* translators: %s: Category name or path. */
+				$label = sprintf( __( '%s (legacy Post category)', 'yoohw-support-portal' ), $label );
+			}
 			$options[] = [
 				'term'  => $category,
-				'label' => self::category_filter_label( $category ),
+				'label' => $label,
 			];
 		}
 
@@ -2026,12 +2043,12 @@ class YoOhw_Support_Controller {
 		return false;
 	}
 
-	private static function category_filter_label( WP_Term $term ): string {
+	private static function category_term_path( WP_Term $term ): array {
 		$labels    = [];
-		$ancestors = array_reverse( get_ancestors( $term->term_id, 'category', 'taxonomy' ) );
+		$ancestors = array_reverse( get_ancestors( $term->term_id, $term->taxonomy, 'taxonomy' ) );
 
 		foreach ( $ancestors as $ancestor_id ) {
-			$ancestor = get_term( $ancestor_id, 'category' );
+			$ancestor = get_term( $ancestor_id, $term->taxonomy );
 
 			if ( $ancestor instanceof WP_Term ) {
 				$labels[] = $ancestor->name;
@@ -2040,6 +2057,6 @@ class YoOhw_Support_Controller {
 
 		$labels[] = $term->name;
 
-		return implode( ' > ', array_filter( array_map( 'trim', $labels ) ) );
+		return $labels;
 	}
 }

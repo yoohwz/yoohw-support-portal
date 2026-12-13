@@ -45,6 +45,7 @@ class YoOhw_Support_Center {
         include_once YOOHW_SUPPORT_PORTAL_PATH . 'inc/class-yoohw-support-icons.php';
         include_once YOOHW_SUPPORT_PORTAL_PATH . 'inc/class-yoohw-support-controller.php';
         include_once YOOHW_SUPPORT_PORTAL_PATH . 'inc/class-yoohw-support-rest-security.php';
+        include_once YOOHW_SUPPORT_PORTAL_PATH . 'inc/class-yoohw-support-categories.php';
         include_once YOOHW_SUPPORT_PORTAL_PATH . 'inc/class-yoohw-category-access-code.php';
         include_once YOOHW_SUPPORT_PORTAL_PATH . 'inc/class-yoohw-form-handler.php';
         include_once YOOHW_SUPPORT_PORTAL_PATH . 'inc/class-yoohw-shortcode.php';
@@ -62,6 +63,7 @@ class YoOhw_Support_Center {
             include_once YOOHW_SUPPORT_PORTAL_PATH . 'inc/class-yoohw-attachment-cleanup.php';
             include_once YOOHW_SUPPORT_PORTAL_PATH . 'inc/class-yoohw-email-notification.php';
         } else {
+            add_action( 'init', [ 'YoOhw_Support_Categories', 'register' ], 1 );
             include_once YOOHW_SUPPORT_PORTAL_PATH . 'inc/class-yoohw-isolated-email-notification.php';
             include_once YOOHW_SUPPORT_PORTAL_PATH . 'inc/class-yoohw-isolated-attachments.php';
             YoOhw_Isolated_Attachments::init();

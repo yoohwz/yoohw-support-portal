@@ -53,6 +53,8 @@ Use a dedicated support area or embed individual forms and topic lists in pages 
 
 Switching modes does not migrate or delete either dataset. Each dataset remains in its original storage system. Choose the appropriate mode before putting the portal into regular use.
 
+For isolated storage, add a dedicated category under **Support topics > Categories** before accepting new topics. Choose **Access method** to use an access code or WordPress user roles. Child categories also apply the rules of their parents. Existing isolated topics keep their original category assignments until a support manager changes them.
+
 = Use support components with your theme =
 
 Add a Shortcode block to a regular WordPress page:
