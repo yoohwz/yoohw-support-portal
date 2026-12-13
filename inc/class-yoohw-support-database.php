@@ -478,6 +478,40 @@ class YoOhw_Support_Database {
 		);
 	}
 
+	public static function customer_topic_stats( int $customer_id ): array {
+		global $wpdb;
+
+		$stats = [ 'total' => 0, 'open' => 0, 'resolved' => 0, 'replies' => 0 ];
+		if ( $customer_id <= 0 || ! self::schema_is_ready() ) {
+			return $stats;
+		}
+
+		$topics  = esc_sql( self::topics_table() );
+		$replies = esc_sql( self::replies_table() );
+		$rows    = $wpdb->get_results(
+			$wpdb->prepare(
+				"SELECT t.status, COUNT(DISTINCT t.id) AS topics, COUNT(r.id) AS replies
+				FROM {$topics} AS t
+				LEFT JOIN {$replies} AS r ON r.topic_id = t.id AND r.trashed_at IS NULL
+				WHERE t.author_id = %d AND t.trashed_at IS NULL
+				GROUP BY t.status",
+				$customer_id
+			),
+			ARRAY_A
+		);
+
+		foreach ( (array) $rows as $row ) {
+			$count = (int) $row['topics'];
+			if ( in_array( $row['status'], [ 'open', 'resolved' ], true ) ) {
+				$stats[ $row['status'] ] = $count;
+			}
+			$stats['total']   += $count;
+			$stats['replies'] += (int) $row['replies'];
+		}
+
+		return $stats;
+	}
+
 	private static function prepare_topic( array $row ): array {
 		$row['id']             = absint( $row['id'] ?? 0 );
 		$row['author_id']      = absint( $row['author_id'] ?? 0 );

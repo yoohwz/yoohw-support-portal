@@ -5,34 +5,48 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 // phpcs:disable WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Variables are intentionally scoped to this rendered template.
 
-$base_url = home_url( '/support/customers/' . absint( $customer->ID ) . '/' );
+$display_name = $customer->display_name ?: $customer->user_login;
+$registered   = $customer->user_registered ? YoOhw_Support_Date_Time::html( $customer->user_registered ) : '';
+$base_url     = home_url( '/support/customers/' . absint( $customer->ID ) . '/' );
+$stat_labels  = [
+	'total'    => __( 'Topics', 'yoohw-support-portal' ),
+	'open'     => __( 'Open', 'yoohw-support-portal' ),
+	'resolved' => __( 'Resolved', 'yoohw-support-portal' ),
+	'replies'  => __( 'Replies', 'yoohw-support-portal' ),
+];
 ?>
-<section class="yoohw-panel yoohw-author-card">
-	<div class="yoohw-author-avatar"><?php echo esc_html( strtoupper( substr( $customer->display_name, 0, 1 ) ) ); ?></div>
-	<div>
+<section class="yoohw-panel yoohw-author-profile" aria-label="<?php esc_attr_e( 'Customer profile', 'yoohw-support-portal' ); ?>">
+	<div class="yoohw-author-avatar" aria-hidden="true"><?php echo esc_html( strtoupper( substr( $display_name, 0, 1 ) ) ); ?></div>
+	<div class="yoohw-author-profile-main">
 		<p class="yoohw-kicker"><?php esc_html_e( 'Customer', 'yoohw-support-portal' ); ?></p>
-		<h2><?php echo esc_html( $customer->display_name ); ?></h2>
-		<p>@<?php echo esc_html( $customer->user_login ); ?> · <?php /* translators: %d: Number of support topics. */ printf( esc_html( _n( '%d topic', '%d topics', $total, 'yoohw-support-portal' ) ), absint( $total ) ); ?></p>
+		<h2><?php echo esc_html( $display_name ); ?></h2>
+		<div class="yoohw-author-meta">
+			<span><?php YoOhw_Support_Icons::output( 'user' ); ?> @<?php echo esc_html( $customer->user_login ); ?></span>
+			<?php if ( $registered ) : ?>
+				<span>
+					<?php
+					YoOhw_Support_Icons::output( 'calendar' );
+					/* translators: %s: User registration date. */
+					printf( esc_html__( 'Joined %s', 'yoohw-support-portal' ), $registered ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Date_Time::html() escapes the markup.
+					?>
+				</span>
+			<?php endif; ?>
+		</div>
+	</div>
+	<div class="yoohw-author-stats" aria-label="<?php esc_attr_e( 'Customer support stats', 'yoohw-support-portal' ); ?>">
+		<?php foreach ( $stat_labels as $key => $label ) : ?>
+			<div class="yoohw-author-stat">
+				<strong><?php echo esc_html( number_format_i18n( $stats[ $key ] ) ); ?></strong>
+				<span><?php echo esc_html( $label ); ?></span>
+			</div>
+		<?php endforeach; ?>
 	</div>
 </section>
 
 <section class="yoohw-topic-list" aria-label="<?php esc_attr_e( 'Customer topics', 'yoohw-support-portal' ); ?>">
 	<?php if ( ! empty( $topics ) ) : ?>
 		<?php foreach ( $topics as $topic ) : ?>
-			<?php
-			$is_resolved = 'resolved' === $topic['status'];
-			$topic_url   = YoOhw_Support_Router::topic_url( $topic );
-			?>
-			<article class="yoohw-topic-card">
-				<div class="yoohw-topic-card-main">
-					<div class="yoohw-topic-meta-row">
-						<span class="yoohw-status-pill <?php echo $is_resolved ? 'is-resolved' : 'is-open'; ?>"><?php echo esc_html( $is_resolved ? __( 'Resolved', 'yoohw-support-portal' ) : __( 'Open', 'yoohw-support-portal' ) ); ?></span>
-						<span class="yoohw-topic-meta"><?php YoOhw_Support_Date_Time::output( $topic['created_at'] ); ?></span>
-					</div>
-					<h2 class="yoohw-topic-card-title"><a href="<?php echo esc_url( $topic_url ); ?>"><?php echo esc_html( $topic['title'] ); ?></a></h2>
-					<div class="yoohw-topic-card-excerpt"><?php echo esc_html( wp_trim_words( wp_strip_all_tags( $topic['content'] ), 28 ) ); ?></div>
-				</div>
-			</article>
+			<?php echo YoOhw_Support_Controller::render_template( 'topic-card-isolated', [ 'topic' => $topic ] ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Shared template escapes its output. ?>
 		<?php endforeach; ?>
 		<?php
 		$pagination = paginate_links(
