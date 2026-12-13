@@ -13,7 +13,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 // phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- This repository class owns dedicated, prefix-derived tables; live support data is not safely cacheable.
 class YoOhw_Support_Database {
 
-	const VERSION        = '6';
+	const VERSION        = '7';
 	const VERSION_OPTION = 'yoohw_support_database_version';
 
 	public static function topics_table(): string {
@@ -71,7 +71,8 @@ class YoOhw_Support_Database {
 				slug varchar(200) NOT NULL,
 				content longtext NOT NULL,
 				status varchar(20) NOT NULL DEFAULT 'open',
-				trashed_at datetime DEFAULT NULL,
+				trashed_at datetime(6) DEFAULT NULL,
+				purge_pending tinyint(1) NOT NULL DEFAULT 0,
 				attachment_ids longtext NULL,
 				created_at datetime NOT NULL,
 				updated_at datetime NOT NULL,
@@ -96,7 +97,8 @@ class YoOhw_Support_Database {
 				content longtext NOT NULL,
 				moderation_status varchar(20) NOT NULL DEFAULT 'approved',
 				attachment_ids longtext NULL,
-				trashed_at datetime DEFAULT NULL,
+				trashed_at datetime(6) DEFAULT NULL,
+				purge_pending tinyint(1) NOT NULL DEFAULT 0,
 				created_at datetime NOT NULL,
 				updated_at datetime NOT NULL,
 				mail_due bigint(20) unsigned DEFAULT NULL,
@@ -112,8 +114,8 @@ class YoOhw_Support_Database {
 		);
 
 		if ( self::tables_exist()
-			&& 'trashed_at' === $wpdb->get_var( 'SHOW COLUMNS FROM ' . esc_sql( $topics_table ) . " WHERE Field = 'trashed_at'" )
-			&& 'trashed_at' === $wpdb->get_var( 'SHOW COLUMNS FROM ' . esc_sql( $replies_table ) . " WHERE Field = 'trashed_at'" )
+			&& self::has_trash_columns( $topics_table )
+			&& self::has_trash_columns( $replies_table )
 			&& 'moderation_status' === $wpdb->get_var( 'SHOW COLUMNS FROM ' . esc_sql( $replies_table ) . " WHERE Field = 'moderation_status'" )
 			&& self::has_mail_columns( $topics_table )
 			&& self::has_mail_columns( $replies_table )
@@ -124,6 +126,13 @@ class YoOhw_Support_Database {
 			}
 			update_option( self::VERSION_OPTION, self::VERSION, false );
 		}
+	}
+
+	private static function has_trash_columns( string $table ): bool {
+		global $wpdb;
+		$table = esc_sql( $table );
+		return 'datetime(6)' === $wpdb->get_var( "SHOW COLUMNS FROM {$table} WHERE Field = 'trashed_at'", 1 )
+			&& 'purge_pending' === $wpdb->get_var( "SHOW COLUMNS FROM {$table} WHERE Field = 'purge_pending'" );
 	}
 
 	private static function has_mail_columns( string $table ): bool {
@@ -246,12 +255,11 @@ class YoOhw_Support_Database {
 		$table        = esc_sql( self::topics_table() );
 		$placeholders = implode( ', ', array_fill( 0, count( $topic_ids ), '%d' ) );
 		$condition    = $trash ? 'IS NULL' : 'IS NOT NULL';
-		$value        = $trash ? '%s' : 'NULL';
-		$values       = $trash ? array_merge( [ current_time( 'mysql', true ) ], $topic_ids ) : $topic_ids;
-		$sql          = "UPDATE {$table} SET trashed_at = {$value} WHERE trashed_at {$condition} AND id IN ({$placeholders})";
+		$value        = $trash ? 'UTC_TIMESTAMP(6)' : 'NULL';
+		$sql          = "UPDATE {$table} SET trashed_at = {$value} WHERE purge_pending = 0 AND trashed_at {$condition} AND id IN ({$placeholders})";
 
 		// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Fixed conditions and generated placeholders; all values are prepared.
-		return $wpdb->query( $wpdb->prepare( $sql, $values ) );
+		return $wpdb->query( $wpdb->prepare( $sql, $topic_ids ) );
 	}
 
 	/** @return int|false Number of changed replies, or false on failure. */
@@ -270,11 +278,11 @@ class YoOhw_Support_Database {
 		$topics    = esc_sql( self::topics_table() );
 		$replies   = esc_sql( self::replies_table() );
 		$condition = $trash ? 'IS NULL' : 'IS NOT NULL';
-		$value     = $trash ? '%s' : 'NULL';
+		$value     = $trash ? 'UTC_TIMESTAMP(6)' : 'NULL';
 		$id_args   = implode( ', ', array_fill( 0, count( $reply_ids ), '%d' ) );
-		$values    = array_merge( $trash ? [ current_time( 'mysql', true ), $topic_id ] : [ $topic_id ], $reply_ids );
+		$values    = array_merge( [ $topic_id ], $reply_ids );
 		$sql       = "UPDATE {$replies} AS r INNER JOIN {$topics} AS t ON r.topic_id = t.id
-			SET r.trashed_at = {$value} WHERE t.trashed_at IS NULL AND r.topic_id = %d AND r.id IN ({$id_args}) AND r.trashed_at {$condition}";
+			SET r.trashed_at = {$value} WHERE t.trashed_at IS NULL AND r.topic_id = %d AND r.id IN ({$id_args}) AND r.trashed_at {$condition} AND r.purge_pending = 0";
 
 		// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- The table names are escaped, conditions are fixed, and all values are prepared.
 		return $wpdb->query( $wpdb->prepare( $sql, $values ) );
@@ -358,7 +366,7 @@ class YoOhw_Support_Database {
 		), ARRAY_A ) ?: null;
 	}
 
-	public static function lifecycle_is_transactional(): bool {
+	public static function isolated_tables_are_transactional(): bool {
 		global $wpdb;
 		$engines = $wpdb->get_col( $wpdb->prepare(
 			'SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (%s, %s)',
@@ -861,6 +869,166 @@ class YoOhw_Support_Database {
 			return null;
 		}
 		return 1 === $found;
+	}
+
+	/** Use the actual result count. wpdb get_results() can mask a failed query as an empty set. */
+	private static function data_rows( string $query ): ?array {
+		global $wpdb;
+		$show_errors = $wpdb->hide_errors();
+		try {
+			// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- Callers pass complete prepared statements or a constant query.
+			$count = $wpdb->query( $query );
+			return is_int( $count ) && ! $wpdb->last_error ? array_map( 'get_object_vars', $wpdb->last_result ) : null;
+		} finally {
+			$wpdb->show_errors( $show_errors );
+		}
+	}
+
+	/** Current stored policy for mode-scoped data tools. */
+	public static function data_tools_policy(): ?string {
+		global $wpdb;
+		if ( self::VERSION !== (string) get_option( self::VERSION_OPTION, '' ) ) {
+			return null;
+		}
+		$rows = self::data_rows( $wpdb->prepare(
+			"SELECT option_value, SHA2(option_value, 256) AS policy_digest FROM {$wpdb->options} WHERE option_name = %s",
+			YoOhw_Support_Settings::OPTION_NAME
+		) );
+		$saved = maybe_unserialize( $rows[0]['option_value'] ?? '' );
+		$digest = $rows[0]['policy_digest'] ?? '';
+		// Hash the stored bytes in SQL, before a legacy column charset is converted for PHP.
+		return is_array( $saved ) && YoOhw_Support_Settings::STORAGE_ISOLATED === ( $saved['dedicated_portal_mode'] ?? '' )
+			&& 1 === preg_match( '/^[a-f0-9]{64}$/D', $digest ) ? $digest : null;
+	}
+
+	/** Read an exact confirmation set in one statement. One extra row signals a remaining batch. */
+	public static function trash_targets( int $parent, int $id, int $limit ): ?array {
+		global $wpdb;
+		$topics  = esc_sql( self::topics_table() );
+		$replies = esc_sql( self::replies_table() );
+		if ( $parent ) {
+			return self::data_rows( $wpdb->prepare(
+				"SELECT r.id, r.trashed_at FROM {$replies} AS r INNER JOIN {$topics} AS t ON t.id = r.topic_id
+				WHERE t.id = %d AND t.trashed_at IS NULL AND r.trashed_at IS NOT NULL AND (%d = 0 OR r.id = %d)
+				ORDER BY r.id LIMIT %d",
+				$parent, $id, $id, $limit
+			) );
+		}
+		return self::data_rows( $wpdb->prepare(
+			"SELECT id, trashed_at FROM {$topics}
+			WHERE trashed_at IS NOT NULL AND (%d = 0 OR id = %d) ORDER BY id LIMIT %d",
+			$id, $id, $limit
+		) );
+	}
+
+	/** Trash-to-purge is irreversible. Restore and this update compete on the same row. */
+	public static function claim_purge( int $parent, int $id, string $stamp, string $policy ) {
+		global $wpdb;
+		$topics  = esc_sql( self::topics_table() );
+		$replies = esc_sql( self::replies_table() );
+		$option  = YoOhw_Support_Settings::OPTION_NAME;
+		if ( $parent ) {
+			return $wpdb->query( $wpdb->prepare(
+				"UPDATE {$topics} AS t
+				STRAIGHT_JOIN {$wpdb->options} AS o ON o.option_name = %s AND SHA2(o.option_value, 256) = %s
+				STRAIGHT_JOIN {$replies} AS r ON r.topic_id = t.id
+				SET r.purge_pending = 1 WHERE t.id = %d AND t.trashed_at IS NULL
+					AND r.id = %d AND r.trashed_at = %s AND r.purge_pending = 0",
+				$option, $policy, $parent, $id, $stamp
+			) );
+		}
+		return $wpdb->query( $wpdb->prepare(
+			"UPDATE {$topics} AS t STRAIGHT_JOIN {$wpdb->options} AS o ON o.option_name = %s AND SHA2(o.option_value, 256) = %s
+			SET t.purge_pending = 1 WHERE t.id = %d AND t.trashed_at = %s AND t.purge_pending = 0",
+			$option, $policy, $id, $stamp
+		) );
+	}
+
+	/** Verify the exact claimed generation, including after an idempotent retry. */
+	public static function claimed_purge( int $parent, int $id, string $stamp ): ?array {
+		global $wpdb;
+		$table = esc_sql( $parent ? self::replies_table() : self::topics_table() );
+		return $parent
+			? self::data_rows( $wpdb->prepare( "SELECT id, attachment_ids FROM {$table} WHERE id = %d AND topic_id = %d AND purge_pending = 1 AND trashed_at = %s", $id, $parent, $stamp ) )
+			: self::data_rows( $wpdb->prepare( "SELECT id, attachment_ids FROM {$table} WHERE id = %d AND purge_pending = 1 AND trashed_at = %s", $id, $stamp ) );
+	}
+
+	public static function purge_reply_manifests( int $topic_id, string $stamp, int $after ): ?array {
+		global $wpdb;
+		$topics  = esc_sql( self::topics_table() );
+		$replies = esc_sql( self::replies_table() );
+		return self::data_rows( $wpdb->prepare(
+			"SELECT r.id, r.attachment_ids FROM {$replies} AS r INNER JOIN {$topics} AS t ON t.id = r.topic_id
+			WHERE t.id = %d AND t.purge_pending = 1 AND t.trashed_at = %s AND r.id > %d ORDER BY r.id LIMIT 50",
+			$topic_id, $stamp, $after
+		) );
+	}
+
+	/** Check for the same file key anywhere outside the records in this purge. */
+	public static function purge_file_is_shared( string $key, int $topic_id, int $reply_id ): ?bool {
+		global $wpdb;
+		$topics  = esc_sql( self::topics_table() );
+		$replies = esc_sql( self::replies_table() );
+		$search  = '%' . $wpdb->esc_like( '"' . $key . '"' ) . '%';
+		$replies_scope = $reply_id ? 'id <> %d' : 'topic_id <> %d';
+		$sql = "SELECT (EXISTS (SELECT 1 FROM {$topics} WHERE id <> %d AND attachment_ids LIKE %s)
+			OR EXISTS (SELECT 1 FROM {$replies} WHERE {$replies_scope} AND attachment_ids LIKE %s)) AS shared";
+		// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Fixed column comparisons, with escaped table names and prepared values.
+		$rows = self::data_rows( $wpdb->prepare( $sql, $reply_id ? 0 : $topic_id, $search, $reply_id ?: $topic_id, $search ) );
+		return isset( $rows[0]['shared'] ) ? (bool) $rows[0]['shared'] : null;
+	}
+
+	public static function finish_purge( int $parent, int $id, string $stamp, string $policy ) {
+		global $wpdb;
+		$topics  = esc_sql( self::topics_table() );
+		$replies = esc_sql( self::replies_table() );
+		$option  = YoOhw_Support_Settings::OPTION_NAME;
+		if ( $parent ) {
+			return $wpdb->query( $wpdb->prepare(
+				"DELETE r FROM {$replies} AS r INNER JOIN {$wpdb->options} AS o ON o.option_name = %s AND SHA2(o.option_value, 256) = %s
+				WHERE r.id = %d AND r.topic_id = %d AND r.trashed_at = %s AND r.purge_pending = 1",
+				$option, $policy, $id, $parent, $stamp
+			) );
+		}
+		return $wpdb->query( $wpdb->prepare(
+			"DELETE t, r FROM {$topics} AS t INNER JOIN {$wpdb->options} AS o ON o.option_name = %s AND SHA2(o.option_value, 256) = %s
+			LEFT JOIN {$replies} AS r ON r.topic_id = t.id
+			WHERE t.id = %d AND t.trashed_at = %s AND t.purge_pending = 1",
+			$option, $policy, $id, $stamp
+		) );
+	}
+
+	/** Freeze upper IDs so continuous writes cannot keep a streamed export running indefinitely. */
+	public static function export_bounds(): ?array {
+		$topics  = esc_sql( self::topics_table() );
+		$replies = esc_sql( self::replies_table() );
+		// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Both names are prefix-derived and escaped.
+		$rows = self::data_rows( "SELECT (SELECT MAX(id) FROM {$topics}) AS topic, (SELECT MAX(id) FROM {$replies}) AS reply" );
+		return $rows[0] ?? null;
+	}
+
+	public static function export_batch( int $parent, int $after, int $until, string $policy ): ?array {
+		global $wpdb;
+		$topics  = esc_sql( self::topics_table() );
+		$replies = esc_sql( self::replies_table() );
+		$option  = YoOhw_Support_Settings::OPTION_NAME;
+		if ( $parent ) {
+			$rows = self::data_rows( $wpdb->prepare(
+				"SELECT r.id, r.author_id, r.content, r.moderation_status, r.created_at, r.updated_at, r.trashed_at
+				FROM {$replies} AS r INNER JOIN {$topics} AS t ON t.id = r.topic_id
+				INNER JOIN {$wpdb->options} AS o ON o.option_name = %s AND SHA2(o.option_value, 256) = %s
+				WHERE t.id = %d AND t.purge_pending = 0 AND r.purge_pending = 0 AND r.id > %d AND r.id <= %d ORDER BY r.id LIMIT 100",
+				$option, $policy, $parent, $after, $until
+			) );
+		} else {
+			$rows = self::data_rows( $wpdb->prepare(
+				"SELECT t.id, t.author_id, t.category_id, t.title, t.content, t.status, t.created_at, t.updated_at, t.trashed_at
+				FROM {$topics} AS t INNER JOIN {$wpdb->options} AS o ON o.option_name = %s AND SHA2(o.option_value, 256) = %s
+				WHERE t.purge_pending = 0 AND t.id > %d AND t.id <= %d ORDER BY t.id LIMIT 100",
+				$option, $policy, $after, $until
+			) );
+		}
+		return [] === $rows && self::data_tools_policy() !== $policy ? null : $rows;
 	}
 
 	public static function get_attachment_record( int $topic_id, int $reply_id ): ?array {

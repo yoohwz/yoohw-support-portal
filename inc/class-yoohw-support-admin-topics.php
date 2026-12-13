@@ -401,6 +401,12 @@ class YoOhw_Support_Admin_Topics {
 		if ( ! YoOhw_Support_Settings::uses_isolated_storage() || ! current_user_can( YoOhw_Support_Capabilities::VIEW_ALL_TOPICS ) ) {
 			wp_die( esc_html__( 'You are not allowed to view support topics on this screen.', 'yoohw-support-portal' ), '', [ 'response' => 403 ] );
 		}
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Render a confirmation page; deletion requires a separate nonce-protected POST.
+		if ( isset( $_GET['confirm_purge'] ) ) {
+			YoOhw_Isolated_Data_Tools::confirm();
+			return;
+		}
+
 		$can_manage = current_user_can( YoOhw_Support_Capabilities::MANAGE_TOPICS );
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only view routing.
 		if ( ! $can_manage && 'trash' === ( $_GET['topic_status'] ?? '' ) ) {
@@ -415,6 +421,18 @@ class YoOhw_Support_Admin_Topics {
 
 			if ( ! $topic ) {
 				wp_die( esc_html__( 'Support topic not found.', 'yoohw-support-portal' ), '', [ 'response' => 404 ] );
+			}
+
+			if ( ! empty( $topic['purge_pending'] ) ) {
+				?>
+				<div class="wrap">
+					<h1><?php esc_html_e( 'Topic deletion pending', 'yoohw-support-portal' ); ?></h1>
+					<p><?php esc_html_e( 'The permanent deletion can be retried from Trash.', 'yoohw-support-portal' ); ?></p>
+					<a class="button" href="<?php echo esc_url( YoOhw_Isolated_Data_Tools::purge_url( 'topic', $topic['id'] ) ); ?>"><?php esc_html_e( 'Retry cleanup', 'yoohw-support-portal' ); ?></a>
+					<a class="button" href="<?php echo esc_url( self::page_url( [ 'topic_status' => 'trash' ] ) ); ?>"><?php esc_html_e( 'Back to Trash', 'yoohw-support-portal' ); ?></a>
+				</div>
+				<?php
+				return;
 			}
 
 			// phpcs:ignore WordPress.Security.NonceVerification.Recommended,WordPress.Security.ValidatedSanitizedInput -- Read-only display mode with an exact allowlist.
@@ -434,7 +452,7 @@ class YoOhw_Support_Admin_Topics {
 		self::render_list();
 	}
 
-	private static function page_url( array $args = [] ): string {
+	public static function page_url( array $args = [] ): string {
 		return add_query_arg( [ 'page' => self::PAGE_SLUG ] + $args, admin_url( 'admin.php' ) );
 	}
 
@@ -445,6 +463,14 @@ class YoOhw_Support_Admin_Topics {
 		?>
 		<div class="wrap">
 			<h1><?php esc_html_e( 'Support topics', 'yoohw-support-portal' ); ?></h1>
+			<?php if ( YoOhw_Isolated_Data_Tools::can_export() ) : ?>
+				<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
+					<input type="hidden" name="action" value="<?php echo esc_attr( YoOhw_Isolated_Data_Tools::EXPORT_ACTION ); ?>">
+					<?php wp_nonce_field( YoOhw_Isolated_Data_Tools::EXPORT_ACTION ); ?>
+					<button class="button" type="submit"><?php esc_html_e( 'Export topics and replies (JSON)', 'yoohw-support-portal' ); ?></button>
+					<p class="description"><?php esc_html_e( 'Includes messages, moderation and Trash across all isolated conversations. Keep the downloaded file private.', 'yoohw-support-portal' ); ?></p>
+				</form>
+			<?php endif; ?>
 			<form method="post" action="<?php echo esc_url( self::page_url() ); ?>">
 				<?php self::render_bulk_notice(); ?>
 				<?php $table->views(); ?>
@@ -479,6 +505,15 @@ class YoOhw_Support_Admin_Topics {
 				/* translators: %s: Number of trashed topics. */
 				$message = $count ? sprintf( _n( '%s topic moved to Trash.', '%s topics moved to Trash.', $count, 'yoohw-support-portal' ), number_format_i18n( $count ) )
 					: __( 'No topics were moved to Trash.', 'yoohw-support-portal' );
+				break;
+			case 'purged':
+				/* translators: %s: Number of records permanently deleted. */
+				$message = $count ? sprintf( _n( '%s item permanently deleted.', '%s items permanently deleted.', $count, 'yoohw-support-portal' ), number_format_i18n( $count ) ) : __( 'No matching Trash items were deleted.', 'yoohw-support-portal' );
+				break;
+			case 'purge_incomplete':
+				$class = 'notice-warning';
+				/* translators: %s: Number of records permanently deleted. */
+				$message = sprintf( __( 'Permanently deleted %s items. Some items could not be completed. Review Trash and retry cleanup.', 'yoohw-support-portal' ), number_format_i18n( $count ) );
 				break;
 			case 'restore':
 				/* translators: %s: Number of restored topics. */
@@ -565,6 +600,9 @@ class YoOhw_Support_Admin_Topics {
 					<?php endif; ?>
 					<?php if ( $can_manage ) : ?>
 						<?php echo self::trash_action_button( $topic['id'], $trashed, false ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Button output is escaped. ?>
+						<?php if ( $trashed ) : ?>
+							<a class="button-link-delete" href="<?php echo esc_url( YoOhw_Isolated_Data_Tools::purge_url( 'topic', $topic['id'] ) ); ?>"><?php esc_html_e( 'Delete Permanently', 'yoohw-support-portal' ); ?></a>
+						<?php endif; ?>
 					<?php endif; ?>
 				</div>
 			</header>
@@ -598,6 +636,9 @@ class YoOhw_Support_Admin_Topics {
 			<section class="yoohw-topic-replies" aria-labelledby="yoohw-topic-replies-heading">
 				<div class="yoohw-topic-detail-header">
 					<h2 id="yoohw-topic-replies-heading"><?php esc_html_e( 'Replies', 'yoohw-support-portal' ); ?> <span class="yoohw-topic-reply-count">(<?php echo esc_html( number_format_i18n( count( $replies ) ) ); ?>)</span></h2>
+					<?php if ( $can_manage && ! $trashed && array_filter( array_column( $replies, 'trashed_at' ) ) ) : ?>
+						<a class="button" href="<?php echo esc_url( YoOhw_Isolated_Data_Tools::purge_url( 'replies', $topic['id'] ) ); ?>"><?php esc_html_e( 'Empty Trash', 'yoohw-support-portal' ); ?></a>
+					<?php endif; ?>
 					<?php if ( $can_manage && ! $trashed && 'open' === $topic['status'] ) : ?>
 						<a class="button" href="<?php echo esc_url( self::page_url( [ 'topic_id' => $topic['id'], 'reply_editor' => 'new' ] ) ); ?>"><?php esc_html_e( 'Reply in wp-admin', 'yoohw-support-portal' ); ?></a>
 					<?php endif; ?>
@@ -619,6 +660,15 @@ class YoOhw_Support_Admin_Topics {
 					<?php endif; ?>
 					<ol class="yoohw-topic-timeline" role="list">
 						<?php foreach ( $replies as $reply ) : ?>
+							<?php if ( ! empty( $reply['purge_pending'] ) ) : ?>
+								<li class="yoohw-topic-panel">
+									<?php esc_html_e( 'Reply deletion pending.', 'yoohw-support-portal' ); ?>
+									<?php if ( $can_manage && ! $trashed ) : ?>
+										<a href="<?php echo esc_url( YoOhw_Isolated_Data_Tools::purge_url( 'reply', $topic['id'], $reply['id'] ) ); ?>"><?php esc_html_e( 'Retry cleanup', 'yoohw-support-portal' ); ?></a>
+									<?php endif; ?>
+								</li>
+								<?php continue; ?>
+							<?php endif; ?>
 							<?php $reply_trashed = ! empty( $reply['trashed_at'] ); ?>
 							<li id="support-reply-<?php echo esc_attr( $reply['id'] ); ?>">
 								<article class="yoohw-topic-panel">
@@ -692,6 +742,7 @@ class YoOhw_Support_Admin_Topics {
 			'open'     => __( 'Open', 'yoohw-support-portal' ),
 			'resolved' => __( 'Resolved', 'yoohw-support-portal' ),
 			'trash'    => __( 'Trash', 'yoohw-support-portal' ),
+			'deleting' => __( 'Deletion pending', 'yoohw-support-portal' ),
 			'approved' => __( 'Approved', 'yoohw-support-portal' ),
 			'pending'  => __( 'Pending', 'yoohw-support-portal' ),
 			'spam'     => __( 'Spam', 'yoohw-support-portal' ),
@@ -736,6 +787,9 @@ class YoOhw_Support_Admin_Topics {
 				<?php endforeach; ?>
 			<?php endif; ?>
 			<?php echo self::trash_action_button( $reply['id'], $trashed, true ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Button output is escaped. ?>
+			<?php if ( $trashed ) : ?>
+				<a class="button-link-delete" href="<?php echo esc_url( YoOhw_Isolated_Data_Tools::purge_url( 'reply', $topic_id, $reply['id'] ) ); ?>"><?php esc_html_e( 'Delete Permanently', 'yoohw-support-portal' ); ?></a>
+			<?php endif; ?>
 		</div>
 		<?php
 	}

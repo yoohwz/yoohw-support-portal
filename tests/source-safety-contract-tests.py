@@ -390,6 +390,33 @@ def destructive_cleanup_contract() -> None:
     )
 
 
+def isolated_data_tools_contract() -> None:
+    route = "inc/class-yoohw-isolated-data-tools.php"
+    require_compact(
+        function_body(route, "download"), "isolated export endpoint",
+        "self::can_export()", "check_admin_referer( self::EXPORT_ACTION )",
+        "Cache-Control: private, no-store, max-age=0",
+    )
+    require_compact(
+        function_body(route, "handle_purge"), "permanent deletion endpoint",
+        "'POST' !==", "YoOhw_Support_Capabilities::MANAGE_TOPICS",
+        "check_admin_referer( self::nonce_action( $scope, $topic, $reply, $digest ) )",
+        "hash_equals( $digest, self::selection_digest( $targets ) )",
+        "'1' !== $confirm", "isolated_tables_are_transactional()",
+    )
+    require(
+        "inc/class-yoohw-support-database.php",
+        "UTC_TIMESTAMP(6)", "WHERE purge_pending = 0 AND trashed_at",
+        "r.trashed_at = %s AND r.purge_pending = 0",
+        "t.id = %d AND t.trashed_at = %s AND t.purge_pending = 1",
+    )
+    require(
+        "inc/class-yoohw-isolated-attachments.php",
+        "purge_file_is_shared(", "is_link( $path )", "realpath( $path ) !== $path",
+    )
+    require("uninstall.php", "yoohw_support_export_topics")
+
+
 def readme_storage_contract() -> None:
     require(
         "readme.txt",
@@ -408,6 +435,7 @@ def main() -> None:
     capability_contract()
     category_access_contract()
     destructive_cleanup_contract()
+    isolated_data_tools_contract()
     readme_storage_contract()
     print("source-safety-contracts-ok")
 

@@ -69,6 +69,12 @@ Login, registration, lost-password and reset-password routing are CONTROLLED whe
 
 Existing uninstall behavior intentionally removes plugin settings/scheduled hooks/capabilities while retaining support conversations, users, categories, attachments and isolated support tables to avoid accidental data loss.
 
+An isolated permanent deletion requires both support management capabilities, an explicit confirmation, and a nonce bound to the exact confirmed Trash selection and each row’s Trash generation. A selection change requires a fresh confirmation. It marks the confirmed rows pending before removing any owned file. Pending rows cannot be restored, and the admin Trash can retry interrupted cleanup. For a topic, remove replies and parent in one database statement on transactional tables. Shared files and native Media Library records stay outside the cleanup authority.
+
+Complete pending purges before a runtime rollback. If recovery requires a build older than schema version 7 while a purge is pending, keep the isolated portal unavailable until a purge-aware build can finish. Earlier builds can restore Trash without accounting for deleted bytes.
+
+Isolated export requires the separate export capability as well as view-all authority. Stream the content directly to the authorized browser with no-store headers. The export includes moderation and Trash data while excluding pending purges, internal route/file keys, mail state, file contents and separate account email fields. A failed read marks the output incomplete.
+
 Do not broaden uninstall or cleanup deletion without explicit Human-approved destructive-data semantics, rollback/recovery analysis and strong negative tests.
 
 ## Evidence expectations

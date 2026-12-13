@@ -8,15 +8,20 @@ class YoOhw_Support_Capabilities {
 
 	const VIEW_ALL_TOPICS   = 'yoohw_support_view_all_topics';
 	const MANAGE_TOPICS     = 'yoohw_support_manage_topics';
+	const EXPORT_TOPICS     = 'yoohw_support_export_topics';
 	const MANAGE_CATEGORIES = 'yoohw_support_manage_categories';
 	const VIEW_CUSTOMERS    = 'yoohw_support_view_customers';
 	const MANAGE_SETTINGS   = 'yoohw_support_manage_settings';
 
 	const VERSION_OPTION = 'yoohw_support_capabilities_version';
-	const VERSION        = '1';
+	const VERSION        = '2';
 
 	public static function init() {
-		if ( self::VERSION !== get_option( self::VERSION_OPTION ) ) {
+		$version = get_option( self::VERSION_OPTION );
+		if ( '1' === $version ) {
+			self::add_caps_to_role( 'administrator', [ self::EXPORT_TOPICS ] );
+			update_option( self::VERSION_OPTION, self::VERSION );
+		} elseif ( self::VERSION !== $version ) {
 			self::install();
 		}
 	}
@@ -30,6 +35,7 @@ class YoOhw_Support_Capabilities {
 				self::MANAGE_CATEGORIES,
 				self::VIEW_CUSTOMERS,
 				self::MANAGE_SETTINGS,
+				self::EXPORT_TOPICS,
 			]
 		);
 
@@ -53,6 +59,7 @@ class YoOhw_Support_Capabilities {
 			self::MANAGE_CATEGORIES,
 			self::VIEW_CUSTOMERS,
 			self::MANAGE_SETTINGS,
+			self::EXPORT_TOPICS,
 		];
 	}
 

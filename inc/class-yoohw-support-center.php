@@ -70,6 +70,8 @@ class YoOhw_Support_Center {
             YoOhw_Isolated_Lifecycle::init();
             if ( is_admin() ) {
                 include_once YOOHW_SUPPORT_PORTAL_PATH . 'inc/class-yoohw-support-admin-topics.php';
+                include_once YOOHW_SUPPORT_PORTAL_PATH . 'inc/class-yoohw-isolated-data-tools.php';
+                YoOhw_Isolated_Data_Tools::init();
                 add_action( 'admin_menu', [ 'YoOhw_Support_Admin_Topics', 'register_menu' ] );
             }
         }

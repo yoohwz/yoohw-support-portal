@@ -153,6 +153,64 @@ final class YoOhw_Isolated_Attachments {
 		return [ 'path' => $path ] + $file;
 	}
 
+	/** Remove only files in a claimed isolated manifest, preserving unrelated references. */
+	public static function purge_owned_manifest( ?string $raw, int $topic_id, int $reply_id ): bool {
+		if ( null === $raw || '' === $raw ) {
+			return true;
+		}
+		$manifest = json_decode( $raw, true );
+		if ( ! is_array( $manifest ) ) {
+			return false;
+		}
+		// Legacy numeric IDs never establish ownership of Media Library files.
+		if ( ! array_key_exists( 'isolated_files', $manifest ) ) {
+			return true;
+		}
+		$files = $manifest['isolated_files'];
+		if ( ! is_array( $files ) ) {
+			return false;
+		}
+		if ( ! $files ) {
+			return true;
+		}
+		$directory = YoOhw_Support_Private_Storage::isolated_directory();
+		if ( is_wp_error( $directory ) || ! is_readable( $directory ) || ! is_executable( $directory ) ) {
+			return false;
+		}
+		foreach ( $files as $key => $file ) {
+			if ( ! is_string( $key ) || ! is_array( $file ) || ! self::valid_file( $key, $file ) ) {
+				return false;
+			}
+			$shared = YoOhw_Support_Database::purge_file_is_shared( $key, $topic_id, $reply_id );
+			if ( null === $shared || ! YoOhw_Support_Database::data_tools_policy() ) {
+				return false;
+			}
+			if ( $shared ) {
+				continue;
+			}
+			$path = $directory . '/' . $key;
+			clearstatcache( true );
+			if ( realpath( $directory ) !== $directory || is_link( $directory ) || ! is_readable( $directory ) || ! is_executable( $directory ) || is_link( $path ) ) {
+				return false;
+			}
+			if ( ! file_exists( $path ) ) {
+				continue;
+			}
+			if ( realpath( $path ) !== $path || ! is_file( $path ) ) {
+				return false;
+			}
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- The exact owned canonical path must not be rewritten by a deletion filter.
+			if ( ! unlink( $path ) ) {
+				// A concurrent retry may already have removed this same file.
+				clearstatcache( true, $path );
+				if ( file_exists( $path ) || is_link( $path ) ) {
+					return false;
+				}
+			}
+		}
+		return true;
+	}
+
 	public static function deny(): void {
 		nocache_headers();
 		wp_die( esc_html__( 'Attachment not found.', 'yoohw-support-portal' ), '', [ 'response' => 404 ] );
