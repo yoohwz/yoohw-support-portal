@@ -28,9 +28,12 @@ class YoOhw_Form_Handler {
 			wp_die( esc_html__( 'You must be logged in to submit a topic.', 'yoohw-support-portal' ) );
 		}
 
-        $category_id = isset( $_POST['yoohw_post_category'] ) ? absint( $_POST['yoohw_post_category'] ) : 0;
+        $category_id = is_string( $_POST['yoohw_post_category'] ) && ctype_digit( $_POST['yoohw_post_category'] )
+            ? absint( $_POST['yoohw_post_category'] ) : 0;
+        $taxonomy = YoOhw_Support_Categories::active_taxonomy();
+        $category = get_term( $category_id, $taxonomy );
 
-        if ( ! $category_id ) {
+        if ( ! $category instanceof WP_Term ) {
             wp_die( esc_html__( 'Invalid category.', 'yoohw-support-portal' ) );
         }
 
@@ -41,7 +44,12 @@ class YoOhw_Form_Handler {
             wp_die( esc_html__( 'This category is not available for new topics.', 'yoohw-support-portal' ) );
         }
 
-        if ( ! $is_admin ) {
+        if ( YoOhw_Support_Categories::TAXONOMY === $taxonomy ) {
+            $user_codes = $is_admin ? [] : YoOhw_Shortcode::get_user_access_codes( $user_id );
+            if ( ! YoOhw_Support_Categories::allows( $category, $user_codes, $user_id, $is_admin ) ) {
+                wp_die( esc_html__( 'You do not have permission to post in this category.', 'yoohw-support-portal' ) );
+            }
+        } elseif ( ! $is_admin ) {
             $user_codes = YoOhw_Shortcode::get_user_access_codes( $user_id );
 
             if ( ! YoOhw_Shortcode::user_can_access_category_effective( $user_codes, $category_id, $user_id ) ) {
@@ -54,8 +62,6 @@ class YoOhw_Form_Handler {
 		}
 
 		$title = sanitize_text_field( wp_unslash( $_POST['yoohw_post_title'] ) );
-
-		$category = absint( $_POST['yoohw_post_category'] );
 
 		// phpcs:disable WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Raw editor HTML is unslashed here and passed through the shared KSES-based composer normalizer immediately below.
 		$content = isset( $_POST['yoohw_post_content'] ) && is_string( $_POST['yoohw_post_content'] )
@@ -80,10 +86,6 @@ class YoOhw_Form_Handler {
 			);
 		}
 
-		if ( ! $category ) {
-			wp_die( esc_html__( 'Error: Invalid category.', 'yoohw-support-portal' ) );
-		}
-
 		if ( YoOhw_Support_Settings::uses_isolated_storage() ) {
 			$topic_id = YoOhw_Isolated_Attachments::submit(
 				'topic',
@@ -91,7 +93,7 @@ class YoOhw_Form_Handler {
 					'title'       => $title,
 					'content'     => $content,
 					'author_id'   => get_current_user_id(),
-					'category_id' => $category,
+					'category_id' => $category_id,
 				]
 			);
 
@@ -115,7 +117,7 @@ class YoOhw_Form_Handler {
             'post_status'   => 'publish',
             'post_author'   => get_current_user_id(),
             'post_type'     => 'post',
-            'post_category' => [ $category ],
+            'post_category' => [ $category_id ],
         ];
 
 		$post_id = wp_insert_post( wp_slash( $post_data ), true );

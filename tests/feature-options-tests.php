@@ -116,7 +116,7 @@ try {
 	$assert( false === strpos( $html, 'type="file"' ), 'Portal compose hides disabled upload UI.' );
 	$html = do_shortcode( '[yoohw_post_form]' );
 	$assert( false === strpos( $html, 'type="file"' ), 'Embedded compose hides disabled upload UI.' );
-	$_POST = [ 'yoohw_post_title' => $prefix . '-rejected', 'yoohw_post_category' => $category, 'yoohw_post_content' => 'Rejected forged upload.', 'yoohw_submit_post_nonce' => wp_create_nonce( 'yoohw_submit_post' ) ];
+	$_POST = [ 'yoohw_post_title' => $prefix . '-rejected', 'yoohw_post_category' => (string) $category, 'yoohw_post_content' => 'Rejected forged upload.', 'yoohw_submit_post_nonce' => wp_create_nonce( 'yoohw_submit_post' ) ];
 	$_FILES = $upload( $png );
 	$expect_die( static function () { YoOhw_Form_Handler::handle_post_submission(); }, 'disabled' );
 	$assert( ! get_posts( [ 'title' => $prefix . '-rejected', 'post_status' => 'any', 'author' => $users['owner'] ] ), 'Disabled upload rejected before topic persistence.' );

@@ -50,6 +50,23 @@ class YoOhw_Support_Admin_Topics {
 		);
 		add_action( 'load-' . get_plugin_page_hookname( self::PAGE_SLUG, '' ), [ __CLASS__, 'handle_form_submission' ] );
 		add_action( 'admin_enqueue_scripts', [ __CLASS__, 'enqueue_styles' ] );
+		add_submenu_page(
+			self::PAGE_SLUG,
+			__( 'Support categories', 'yoohw-support-portal' ),
+			__( 'Categories', 'yoohw-support-portal' ),
+			YoOhw_Support_Capabilities::MANAGE_CATEGORIES,
+			YoOhw_Support_Categories::MENU
+		);
+		add_filter( 'parent_file', [ __CLASS__, 'category_parent_menu' ] );
+		add_filter( 'submenu_file', [ __CLASS__, 'category_submenu' ] );
+	}
+
+	public static function category_parent_menu( $parent ) {
+		return YoOhw_Support_Categories::TAXONOMY === ( get_current_screen()->taxonomy ?? '' ) ? self::PAGE_SLUG : $parent;
+	}
+
+	public static function category_submenu( $submenu ) {
+		return YoOhw_Support_Categories::TAXONOMY === ( get_current_screen()->taxonomy ?? '' ) ? YoOhw_Support_Categories::MENU : $submenu;
 	}
 
 	public static function enqueue_styles( string $hook_suffix ): void {
@@ -211,13 +228,11 @@ class YoOhw_Support_Admin_Topics {
 	private static function topic_edit_categories( array $topic ): array {
 		$current_id = $topic['category_id'];
 		$categories = [
-			$current_id => get_term( $current_id, 'category' ) instanceof WP_Term
-				? implode( ' / ', YoOhw_Support_Controller::isolated_category_path( $current_id ) )
-				: __( 'No current category', 'yoohw-support-portal' ),
+			$current_id => implode( ' / ', YoOhw_Support_Controller::isolated_category_path( $current_id ) ),
 		];
 		$user_id           = get_current_user_id();
 		$manage_categories = current_user_can( YoOhw_Support_Capabilities::MANAGE_CATEGORIES );
-		foreach ( YoOhw_Support_Controller::topic_category_filter_options() as $category ) {
+		foreach ( YoOhw_Support_Controller::topic_category_filter_options( false ) as $category ) {
 			$id = (int) $category['term']->term_id;
 			if ( YoOhw_Shortcode::topic_category_selectable( $id, $user_id, $manage_categories ) ) {
 				$categories[ $id ] = $category['label'];

@@ -123,6 +123,10 @@ try {
 	$staff_cookie = $session( $users['staff'] );
 	$manager_cookie = $session( $users['manager'] );
 	$save( $settings );
+	$term = wp_insert_term( $prefix, YoOhw_Support_Categories::TAXONOMY );
+	$assert( ! is_wp_error( $term ), 'Create a dedicated category for upload fixtures.' );
+	$category_id = (int) $term['term_id'];
+	update_term_meta( $category_id, YoOhw_Support_Categories::POLICY, [ 'parent' => 0, 'type' => 'access_code', 'code' => '', 'roles' => [] ] );
 	$clean = YoOhw_Support_Settings::sanitize( [
 		'_tab' => 'general',
 		'isolated_attachment_max_count' => '99',
@@ -152,7 +156,7 @@ try {
 	$png_name = "$prefix-topic.png";
 	$post = [
 		'yoohw_post_title' => $prefix,
-		'yoohw_post_category' => (string) get_option( 'default_category' ),
+		'yoohw_post_category' => (string) $category_id,
 		'yoohw_post_content' => 'Synthetic upload test.',
 		'yoohw_submit_post_nonce' => $nonce( $form, 'yoohw_submit_post_nonce' ),
 		'yoohw_attachments[0]' => new CURLFile( $image, 'image/png', $png_name ),
@@ -355,6 +359,9 @@ try {
 	}
 	foreach ( $users as $id ) {
 		wp_delete_user( $id );
+	}
+	if ( isset( $category_id ) ) {
+		wp_delete_term( $category_id, YoOhw_Support_Categories::TAXONOMY );
 	}
 	foreach ( $files as $file ) {
 		unlink( $file );
