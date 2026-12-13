@@ -161,8 +161,8 @@ try {
 	$assert( 8 === substr_count( $html, 'type="checkbox"' ) && 7 === substr_count( $html, "checked='checked'" ) && false !== strpos( $html, 'UTC' ), 'UI renders seven checked days, an unchecked customer toggle, and timezone.' );
 	$settings['dedicated_portal_mode'] = 'isolated';
 	ob_start(); YoOhw_Support_Settings::render_working_days_field(); $html = ob_get_clean();
-	$assert( false !== strpos( $html, 'disabled' ) && false !== strpos( $html, 'retained in isolated storage' ), 'Isolated UI retains disabled preference.' );
-	$assert( false === strpos( $html, '[show_working_days]' ), 'Isolated settings hide the customer toggle.' );
+	$assert( false === strpos( $html, 'disabled' ) && false !== strpos( $html, '[isolated_working_days][]' ), 'Isolated UI offers an independent working-day calendar.' );
+	$assert( false !== strpos( $html, '[isolated_show_working_days]' ) && false === strpos( $html, '[show_working_days]' ), 'Isolated settings offer their own visibility toggle.' );
 	WP_CLI::log( "working-days-ok: $checks checks; deterministic timezone cases and synthetic runtime consumers; mail intercepted" );
 } finally {
 	foreach ( $posts as $pid ) { wp_delete_post( $pid, true ); }

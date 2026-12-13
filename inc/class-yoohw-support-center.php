@@ -63,7 +63,9 @@ class YoOhw_Support_Center {
             include_once YOOHW_SUPPORT_PORTAL_PATH . 'inc/class-yoohw-email-notification.php';
         } else {
             include_once YOOHW_SUPPORT_PORTAL_PATH . 'inc/class-yoohw-isolated-email-notification.php';
+            include_once YOOHW_SUPPORT_PORTAL_PATH . 'inc/class-yoohw-isolated-lifecycle.php';
             YoOhw_Isolated_Email_Notification::init();
+            YoOhw_Isolated_Lifecycle::init();
             if ( is_admin() ) {
                 include_once YOOHW_SUPPORT_PORTAL_PATH . 'inc/class-yoohw-support-admin-topics.php';
                 add_action( 'admin_menu', [ 'YoOhw_Support_Admin_Topics', 'register_menu' ] );

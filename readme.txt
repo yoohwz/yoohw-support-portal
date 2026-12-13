@@ -106,7 +106,7 @@ Existing files from 1.0.0 need an explicit securing step. Activation does not mo
 
 In Settings > Support Portal > Emails, configure the sender, administrator recipient, and notifications for new topics and replies. Isolated storage has separate switches, off by default. Its emails link to the conversation without including the title or message text. Notifications to previous participants in isolated storage require current permission to view the topic.
 
-Isolated notifications run through WordPress cron. A known send failure is retried after 15 minutes, up to three times per recipient. An accepted or uncertain send is not replayed automatically. WordPress posts/comments storage also supports follow-up and closing warnings timed on the Working days selected under General.
+Isolated new-topic and new-reply notifications run through WordPress cron. A known send failure is retried after 15 minutes, up to three times per recipient. An accepted or uncertain send is not replayed automatically. Both storage modes support follow-up and closing warnings timed on their own Working days selected under General.
 
 Save settings before using the fixed-sample preview and test email. An accepted test confirms only that the mail transport accepted the message, not inbox delivery.
 
@@ -114,7 +114,9 @@ Support notifications use the portal email template. In WordPress posts/comments
 
 = When are topics automatically resolved? =
 
-In WordPress posts/comments storage, the default is 48 hours after the latest support reply without a customer response. Change this duration under General, or enter 0 or leave it empty to disable auto-resolve. Working days, in the same section, defaults to all seven days. Unselected weekdays pause auto-resolve and reminder timers and prevent these actions from running. Selected days count in full using the WordPress timezone; immediate topic/reply notifications are unaffected. Select at least one working day. Resolving a topic also closes replies.
+In WordPress posts/comments storage, the default is 48 hours after the latest support reply without a customer response. In isolated storage, auto-resolve and both reminders are off by default. Change this duration under General, or enter 0 or leave it empty to disable auto-resolve. Working days, in the same section, defaults to all seven days. Unselected weekdays pause auto-resolve and reminder timers and prevent these actions from running. Selected days count in full using the WordPress timezone; immediate topic/reply notifications are unaffected. Select at least one working day. Resolving a topic also closes replies.
+
+In isolated storage, support follow-up applies after the latest approved customer reply. The closing warning goes to the topic owner after the latest approved support reply. Enabling reminders applies to new replies. If WordPress cron misses a warning window, an overdue topic can close without a warning. Reopening a topic manually requires a newer reply before another reminder or automatic resolution.
 
 A closing warning must be earlier than the auto-resolve duration. Disabling email does not disable auto-resolve. Changes apply to existing open topics, so shortening the duration, changing working days, or re-enabling auto-resolve can resolve overdue topics on a later working-day background run. Resolved topics are not reopened automatically. Background processing depends on WordPress cron, so timing may vary with the site's cron setup.
 

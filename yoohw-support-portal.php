@@ -49,6 +49,7 @@ function yoohw_support_portal_deactivate() {
 	include_once YOOHW_SUPPORT_PORTAL_PATH . 'inc/class-yoohw-support-router.php';
 	YoOhw_Support_Router::deactivate();
 	wp_unschedule_hook( 'yoohw_isolated_mail' );
+	wp_unschedule_hook( 'yoohw_isolated_lifecycle' );
 }
 register_deactivation_hook( __FILE__, 'yoohw_support_portal_deactivate' );
 

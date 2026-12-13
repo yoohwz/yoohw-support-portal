@@ -49,7 +49,7 @@ try {
 		}
 	}
 	ob_start(); YoOhw_Support_Email_Settings::render_fields(); $html = ob_get_clean();
-	if ( 'isolated' === $mode ? ( false === strpos( $html, 'isolated_email_admin' ) || false !== strpos( $html, 'yoohw-email_followup_hours' ) ) : false === strpos( $html, 'yoohw-email_followup_hours' ) ) {
+	if ( 'isolated' === $mode ? ( false === strpos( $html, 'isolated_email_admin' ) || false === strpos( $html, 'yoohw-isolated_email_followup_hours' ) || false !== strpos( $html, 'yoohw-email_followup_hours' ) ) : false === strpos( $html, 'yoohw-email_followup_hours' ) ) {
 		throw new RuntimeException( 'Cold email settings render failed.' );
 	}
 	if ( false === strpos( YoOhw_Support_Email_Template::sample_html(), 'No support conversation data' ) ) {

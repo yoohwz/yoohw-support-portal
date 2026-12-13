@@ -37,6 +37,9 @@ class YoOhw_Support_Email_Settings {
 			'isolated_email_owner'  => '0',
 			'isolated_email_participants' => '0',
 			'isolated_email_generation'   => [],
+			'isolated_email_followup_hours' => 0,
+			'isolated_email_close_hours'    => 0,
+			'isolated_reminder_generation'  => [],
 		];
 	}
 
@@ -137,7 +140,8 @@ class YoOhw_Support_Email_Settings {
 				$clean[$key] = in_array( $value[$key], [ '1', 1, true ], true ) ? '1' : '0';
 			}
 		}
-		if ( YoOhw_Support_Settings::STORAGE_ISOLATED === ( $current['dedicated_portal_mode'] ?? '' ) ) {
+		$isolated = YoOhw_Support_Settings::STORAGE_ISOLATED === ( $current['dedicated_portal_mode'] ?? '' );
+		if ( $isolated ) {
 			foreach ( self::isolated_channels() as $channel ) {
 				$key = 'isolated_email_' . $channel;
 				if ( array_key_exists( $key, $value ) ) {
@@ -154,7 +158,7 @@ class YoOhw_Support_Email_Settings {
 			}
 		}
 		foreach ( [ 'followup', 'close' ] as $type ) {
-			$key = 'email_' . $type . '_hours';
+			$key = ( $isolated ? 'isolated_email_' : 'email_' ) . $type . '_hours';
 			if ( ! array_key_exists( $key, $value ) ) {
 				continue;
 			}
@@ -208,6 +212,21 @@ class YoOhw_Support_Email_Settings {
 				}
 			}
 		}
+		$reminders = [];
+		if ( YoOhw_Support_Settings::STORAGE_ISOLATED === $new_mode ) {
+			$enabled = static function ( array $policy, string $type ): bool {
+				$hours = (int) ( $policy[ 'isolated_email_' . $type . '_hours' ] ?? 0 );
+				return $hours > 0 && ( 'close' !== $type || (int) ( $policy['isolated_auto_resolve_hours'] ?? 0 ) > $hours );
+			};
+			foreach ( [ 'followup', 'close' ] as $type ) {
+				if ( $enabled( $value, $type ) ) {
+					$previous = $old['isolated_reminder_generation'][ $type ] ?? '';
+					$reminders[ $type ] = $previous && $new_mode === $previous_mode && $enabled( $old, $type ) ? $previous : wp_generate_uuid4();
+				}
+			}
+		}
+		$value['isolated_reminder_generation'] = $reminders;
+
 		return $value;
 	}
 
@@ -223,6 +242,7 @@ class YoOhw_Support_Email_Settings {
 		if ( YoOhw_Support_Settings::STORAGE_ISOLATED === ( $old['dedicated_portal_mode'] ?? '' )
 			&& YoOhw_Support_Settings::STORAGE_ISOLATED !== ( $value['dedicated_portal_mode'] ?? '' ) ) {
 			wp_unschedule_hook( 'yoohw_isolated_mail' );
+			wp_unschedule_hook( 'yoohw_isolated_lifecycle' );
 		}
 		foreach ( _get_cron_array() as $events ) {
 			foreach ( $events[self::RETRY_HOOK] ?? [] as $event ) {
@@ -277,10 +297,11 @@ class YoOhw_Support_Email_Settings {
 		echo '<p><label><input type="hidden" name="' . esc_attr( $name ) . '" value="0"><input type="checkbox" name="' . esc_attr( $name ) . '" value="1" ' . checked( YoOhw_Support_Settings::feature_enabled( $key ), true, false ) . '> ' . esc_html( $label ) . '</label></p>';
 	}
 
-	private static function reminder_field( string $type, string $label, string $description ): void {
-		$key = 'email_' . $type . '_hours';
+	private static function reminder_field( string $type, string $label, string $description, bool $isolated, int $resolve_hours ): void {
+		$key = ( $isolated ? 'isolated_email_' : 'email_' ) . $type . '_hours';
+		$hours = $isolated ? (int) YoOhw_Support_Settings::get()[ $key ] : self::reminder_hours( $type );
 		$id = 'yoohw-' . $key;
-		echo '<tr><th scope="row"><label for="' . esc_attr( $id ) . '">' . esc_html( $label ) . '</label></th><td><input class="small-text" type="number" min="0" step="1" ' . ( 'close' === $type && YoOhw_Support_Settings::auto_resolve_hours() > 0 ? 'max="' . esc_attr( YoOhw_Support_Settings::auto_resolve_hours() - 1 ) . '" ' : '' ) . 'id="' . esc_attr( $id ) . '" name="' . esc_attr( YoOhw_Support_Settings::OPTION_NAME . '[' . $key . ']' ) . '" value="' . esc_attr( self::reminder_hours( $type ) ) . '"> ' . esc_html__( 'hours', 'yoohw-support-portal' ) . '<p class="description">' . esc_html( $description ) . '</p></td></tr>';
+		echo '<tr><th scope="row"><label for="' . esc_attr( $id ) . '">' . esc_html( $label ) . '</label></th><td><input class="small-text" type="number" min="0" step="1" ' . ( 'close' === $type && $resolve_hours > 0 ? 'max="' . esc_attr( $resolve_hours - 1 ) . '" ' : '' ) . 'id="' . esc_attr( $id ) . '" name="' . esc_attr( YoOhw_Support_Settings::OPTION_NAME . '[' . $key . ']' ) . '" value="' . esc_attr( $hours ) . '"> ' . esc_html__( 'hours', 'yoohw-support-portal' ) . '<p class="description">' . esc_html( $description ) . '</p></td></tr>';
 	}
 
 	public static function render_fields(): void {
@@ -306,19 +327,22 @@ class YoOhw_Support_Email_Settings {
 		</td></tr></table>
 		<?php if ( $isolated ) : ?>
 			<p class="description"><?php esc_html_e( 'Changes apply to new events. These emails link to the portal. Failed sends retry after 15 minutes, up to three times per recipient.', 'yoohw-support-portal' ); ?></p>
+		<?php endif; ?>
+		<h3><?php esc_html_e( 'Reminders', 'yoohw-support-portal' ); ?></h3>
+		<table class="form-table" role="presentation">
+		<?php
+		$resolve_hours = $isolated ? (int) YoOhw_Support_Settings::get()['isolated_auto_resolve_hours'] : YoOhw_Support_Settings::auto_resolve_hours();
+		self::reminder_field( 'followup', __( 'Support follow-up', 'yoohw-support-portal' ), __( 'Hours counted on working days after the latest customer reply to remind support. Leave empty or enter 0 to disable.', 'yoohw-support-portal' ), $isolated, $resolve_hours );
+		self::reminder_field( 'close', __( 'Topic closing warning', 'yoohw-support-portal' ), __( 'Hours counted on working days after the latest support reply to warn the topic owner. Must be earlier than auto-resolve. No closing warning is sent while auto-resolve is disabled. Leave empty or enter 0 to disable.', 'yoohw-support-portal' ), $isolated, $resolve_hours );
+		?>
+		</table>
+		<p class="description"><?php
+		/* translators: %d: Number of hours after the latest support reply before automatic resolution. */
+		echo esc_html( $resolve_hours > 0 ? sprintf( __( 'Topics automatically resolve after %d hours counted on working days following the latest support reply without a customer response.', 'yoohw-support-portal' ), $resolve_hours ) : __( 'Auto-resolve is disabled. The saved closing warning is retained but will not be sent.', 'yoohw-support-portal' ) );
+		?> <a href="<?php echo esc_url( admin_url( 'options-general.php?page=yoohw-support-portal&tab=general#yoohw-auto-resolve-hours' ) ); ?>"><?php esc_html_e( 'Change in General', 'yoohw-support-portal' ); ?></a></p>
+		<?php if ( $isolated ) : ?>
+			<p class="description"><?php esc_html_e( 'Disabling email does not disable auto-resolve. When enabled, reminders apply to new replies. If cron runs after the closing window, an overdue topic can resolve without a warning.', 'yoohw-support-portal' ); ?></p>
 		<?php else : ?>
-			<h3><?php esc_html_e( 'Reminders', 'yoohw-support-portal' ); ?></h3>
-			<table class="form-table" role="presentation">
-			<?php
-			self::reminder_field( 'followup', __( 'Support follow-up', 'yoohw-support-portal' ), __( 'Hours counted on working days after the latest customer reply to remind support. Leave empty or enter 0 to disable.', 'yoohw-support-portal' ) );
-			self::reminder_field( 'close', __( 'Topic closing warning', 'yoohw-support-portal' ), __( 'Hours counted on working days after the latest support reply to warn the topic owner. Must be earlier than auto-resolve. No closing warning is sent while auto-resolve is disabled. Leave empty or enter 0 to disable.', 'yoohw-support-portal' ) );
-			?>
-			</table>
-			<p class="description"><?php
-			$resolve_hours = YoOhw_Support_Settings::auto_resolve_hours();
-			/* translators: %d: Number of hours after the latest support reply before automatic resolution. */
-			echo esc_html( $resolve_hours > 0 ? sprintf( __( 'Topics automatically resolve after %d hours counted on working days following the latest support reply without a customer response.', 'yoohw-support-portal' ), $resolve_hours ) : __( 'Auto-resolve is disabled. The saved closing warning is retained but will not be sent.', 'yoohw-support-portal' ) );
-			?> <a href="<?php echo esc_url( admin_url( 'options-general.php?page=yoohw-support-portal&tab=general#yoohw-auto-resolve-hours' ) ); ?>"><?php esc_html_e( 'Change in General', 'yoohw-support-portal' ); ?></a></p>
 			<p class="description"><?php esc_html_e( 'Disabling email does not disable auto-resolve. Re-enabling a notification applies to new events only; old events are not backfilled. Failed immediate notifications retry after 15 minutes, up to 3 times.', 'yoohw-support-portal' ); ?></p>
 		<?php endif; ?>
 		<h2><?php esc_html_e( 'Email appearance', 'yoohw-support-portal' ); ?></h2>

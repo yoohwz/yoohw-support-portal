@@ -35,6 +35,10 @@ Schema/upgrade changes are CONTROLLED. Preserve existing data on failed or parti
 
 Isolated reply moderation adds an approved, pending, or spam state independent of Trash. Portal conversations and counts include approved replies on active topics only. A rollback after using moderation must still enforce this rule. Keep the isolated portal unavailable if recovery temporarily requires a build that predates schema version 4.
 
+Isolated lifecycle actions use the latest approved, non-trashed reply on an active topic. A manual reopen establishes a reply watermark, so older activity, including a reply later restored from Trash or moderation, cannot close a reopened topic. Keep the parent-row synchronization between reply creation and automatic resolution. The automatic close also compares the saved policy in the same database statement. If recovering with an earlier build, leave isolated lifecycle automation disabled until topics reopened during the rollback have been reviewed.
+
+Reminders carry a generic portal link and no conversation text. A closing warning goes only to the current owner, and a follow-up uses the configured isolated admin mailbox. A reply can receive a reminder only under the policy generation active when it was created. Claim that generation before transport. A known failure may restore the generation by releasing its own claim for retry. Preserve claims for accepted or uncertain sends.
+
 ## Protected attachments
 
 - Support attachments must remain private from unauthorized direct access.

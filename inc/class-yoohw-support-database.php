@@ -13,7 +13,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 // phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- This repository class owns dedicated, prefix-derived tables; live support data is not safely cacheable.
 class YoOhw_Support_Database {
 
-	const VERSION        = '5';
+	const VERSION        = '6';
 	const VERSION_OPTION = 'yoohw_support_database_version';
 
 	public static function topics_table(): string {
@@ -77,6 +77,7 @@ class YoOhw_Support_Database {
 				updated_at datetime NOT NULL,
 				mail_due bigint(20) unsigned DEFAULT NULL,
 				mail_state longtext NULL,
+				lifecycle_after_reply bigint(20) unsigned NOT NULL DEFAULT 0,
 				PRIMARY KEY  (id),
 				KEY public_key (public_key),
 				KEY author_id (author_id),
@@ -100,6 +101,8 @@ class YoOhw_Support_Database {
 				updated_at datetime NOT NULL,
 				mail_due bigint(20) unsigned DEFAULT NULL,
 				mail_state longtext NULL,
+				lifecycle_followup_claim varchar(36) DEFAULT NULL,
+				lifecycle_close_claim varchar(36) DEFAULT NULL,
 				PRIMARY KEY  (id),
 				KEY topic_id (topic_id),
 				KEY author_id (author_id),
@@ -113,7 +116,9 @@ class YoOhw_Support_Database {
 			&& 'trashed_at' === $wpdb->get_var( 'SHOW COLUMNS FROM ' . esc_sql( $replies_table ) . " WHERE Field = 'trashed_at'" )
 			&& 'moderation_status' === $wpdb->get_var( 'SHOW COLUMNS FROM ' . esc_sql( $replies_table ) . " WHERE Field = 'moderation_status'" )
 			&& self::has_mail_columns( $topics_table )
-			&& self::has_mail_columns( $replies_table ) ) {
+			&& self::has_mail_columns( $replies_table )
+			&& 'lifecycle_after_reply' === $wpdb->get_var( 'SHOW COLUMNS FROM ' . esc_sql( $topics_table ) . " WHERE Field = 'lifecycle_after_reply'" )
+			&& 2 === count( (array) $wpdb->get_col( 'SHOW COLUMNS FROM ' . esc_sql( $replies_table ) . " WHERE Field IN ('lifecycle_followup_claim', 'lifecycle_close_claim')" ) ) ) {
 			if ( version_compare( (string) get_option( self::VERSION_OPTION, '0' ), '2', '<' ) ) {
 				self::backfill_public_keys();
 			}
@@ -209,24 +214,8 @@ class YoOhw_Support_Database {
 	}
 
 	public static function update_topic_status( int $topic_id, string $status ): bool {
-		global $wpdb;
-
-		if ( ! self::schema_is_ready() ) {
-			return false;
-		}
-
 		$status = in_array( $status, [ 'open', 'resolved' ], true ) ? $status : 'open';
-
-		return false !== $wpdb->update(
-			self::topics_table(),
-			[
-				'status'     => $status,
-				'updated_at' => current_time( 'mysql', true ),
-			],
-			[ 'id' => absint( $topic_id ), 'trashed_at' => null ],
-			[ '%s', '%s' ],
-			[ '%d' ]
-		);
+		return false !== self::update_topics_status( [ absint( $topic_id ) ], $status );
 	}
 
 	/** @return int|false Number of changed topics, or false on failure. */
@@ -241,7 +230,10 @@ class YoOhw_Support_Database {
 		$placeholders = implode( ', ', array_fill( 0, count( $topic_ids ), '%d' ) );
 		$previous     = 'resolved' === $status ? 'open' : 'resolved';
 		$values       = array_merge( [ $status, current_time( 'mysql', true ), $previous ], $topic_ids );
-		$sql          = "UPDATE {$table} SET status = %s, updated_at = %s WHERE trashed_at IS NULL AND status = %s AND id IN ({$placeholders})";
+		$replies      = esc_sql( self::replies_table() );
+		// Restoring a pending, spam or trashed reply must not arm a reopened topic.
+		$watermark    = 'open' === $status ? ", lifecycle_after_reply = (SELECT COALESCE(MAX(r.id), 0) FROM {$replies} AS r WHERE r.topic_id = t.id)" : '';
+		$sql          = "UPDATE {$table} AS t SET status = %s, updated_at = %s {$watermark} WHERE trashed_at IS NULL AND status = %s AND id IN ({$placeholders})";
 
 		// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- The table is escaped, the ID list is generated placeholders, and all values are prepared.
 		return $wpdb->query( $wpdb->prepare( $sql, $values ) );
@@ -303,10 +295,14 @@ class YoOhw_Support_Database {
 		$topics  = esc_sql( self::topics_table() );
 		$replies = esc_sql( self::replies_table() );
 		[ $due, $mail ] = YoOhw_Support_Email_Settings::new_isolated_event( true );
+		// A reply participates only in the reminder policies active at creation.
+		$reminders = YoOhw_Support_Email_Settings::isolated_settings()['isolated_reminder_generation'];
+		// Keep a parent-row read lock through insertion, including at READ COMMITTED.
 		$insert  = $wpdb->query(
 			$wpdb->prepare(
-				"INSERT INTO {$replies} (topic_id, author_id, content, attachment_ids, created_at, updated_at, mail_due, mail_state)
-				SELECT id, %d, %s, %s, %s, %s, NULLIF(%d, 0), NULLIF(%s, '') FROM {$topics} WHERE id = %d AND status = 'open' AND trashed_at IS NULL",
+				"INSERT INTO {$replies} (topic_id, author_id, content, attachment_ids, created_at, updated_at, mail_due, mail_state,
+					lifecycle_followup_claim, lifecycle_close_claim)
+				SELECT id, %d, %s, %s, %s, %s, NULLIF(%d, 0), NULLIF(%s, ''), NULLIF(%s, ''), NULLIF(%s, '') FROM {$topics} WHERE id = %d AND status = 'open' AND trashed_at IS NULL LOCK IN SHARE MODE",
 				absint( $data['author_id'] ?? 0 ),
 				wp_kses_post( (string) ( $data['content'] ?? '' ) ),
 				wp_json_encode( [] ),
@@ -314,6 +310,8 @@ class YoOhw_Support_Database {
 				$now,
 				(int) $due,
 				(string) $mail,
+				$reminders['followup'] ?? '',
+				$reminders['close'] ?? '',
 				absint( $data['topic_id'] ?? 0 )
 			)
 		);
@@ -323,6 +321,108 @@ class YoOhw_Support_Database {
 		}
 
 		return (int) $wpdb->insert_id;
+	}
+
+	/** Use a frozen upper ID so a busy site still finishes each sweep. */
+	public static function lifecycle_batch( int $after, int $until, int $limit ): ?array {
+		global $wpdb;
+		if ( self::VERSION !== (string) get_option( self::VERSION_OPTION, '' ) ) {
+			return null;
+		}
+		$topics = esc_sql( self::topics_table() );
+		if ( 0 === $until ) {
+			$until = (int) $wpdb->get_var( "SELECT MAX(id) FROM {$topics}" );
+			if ( $wpdb->last_error ) {
+				return null;
+			}
+		}
+		$ids = $wpdb->get_col( $wpdb->prepare(
+			"SELECT id FROM {$topics} WHERE status = 'open' AND trashed_at IS NULL AND id > %d AND id <= %d ORDER BY id LIMIT %d",
+			$after,
+			$until,
+			$limit
+		) );
+		return $wpdb->last_error ? null : [ $ids, $until ];
+	}
+
+	public static function lifecycle_latest( int $topic_id ): ?array {
+		global $wpdb;
+		$topics  = esc_sql( self::topics_table() );
+		$replies = esc_sql( self::replies_table() );
+		// Select the latest visible reply first. A pre-reopen reply must not be
+		// skipped in favor of a backdated reply with a higher ID.
+		return $wpdb->get_row( $wpdb->prepare(
+			"SELECT t.author_id AS owner_id, r.author_id AS actor_id, r.id, r.created_at, t.lifecycle_after_reply,
+				r.lifecycle_followup_claim, r.lifecycle_close_claim
+			FROM {$topics} AS t INNER JOIN {$replies} AS r ON r.topic_id = t.id
+			WHERE t.id = %d AND t.status = 'open' AND t.trashed_at IS NULL
+				AND r.moderation_status = 'approved' AND r.trashed_at IS NULL
+			ORDER BY r.created_at DESC, r.id DESC LIMIT 1",
+			$topic_id
+		), ARRAY_A ) ?: null;
+	}
+
+	public static function lifecycle_is_transactional(): bool {
+		global $wpdb;
+		$engines = $wpdb->get_col( $wpdb->prepare(
+			'SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (%s, %s)',
+			self::topics_table(),
+			self::replies_table()
+		) );
+		return 2 === count( $engines ) && [ 'InnoDB' ] === array_values( array_unique( $engines ) );
+	}
+
+	/**
+	 * Claim a reminder or resolve only while the candidate is still live.
+	 * Keep the parent first so its lock orders the close against reply insertion.
+	 */
+	public static function apply_lifecycle( int $topic_id, array $reply, string $action, string $value, string $settings_snapshot, string $generation = '' ): bool {
+		global $wpdb;
+		$topics  = esc_sql( self::topics_table() );
+		$replies = esc_sql( self::replies_table() );
+		if ( 'resolve' === $action ) {
+			$set = "t.status = 'resolved', t.updated_at = %s";
+			$unclaimed = '';
+		} else {
+			if ( '' === $generation || ! in_array( $action, [ 'followup', 'close' ], true ) ) {
+				return false;
+			}
+			$column = 'followup' === $action ? 'lifecycle_followup_claim' : 'lifecycle_close_claim';
+			$set = "r.{$column} = %s";
+			$unclaimed = "AND r.{$column} = %s";
+		}
+		$sql = "UPDATE {$topics} AS t
+			STRAIGHT_JOIN {$wpdb->options} AS policy ON policy.option_name = %s AND BINARY policy.option_value = %s
+			STRAIGHT_JOIN {$replies} AS r ON r.topic_id = t.id AND r.id = %d
+			LEFT JOIN {$replies} AS newer ON newer.topic_id = t.id AND newer.moderation_status = 'approved' AND newer.trashed_at IS NULL
+				AND (newer.created_at > r.created_at OR (newer.created_at = r.created_at AND newer.id > r.id))
+			SET {$set}
+			WHERE t.id = %d AND t.author_id = %d AND t.status = 'open' AND t.trashed_at IS NULL
+				AND r.created_at = %s AND r.author_id = %d AND r.id > t.lifecycle_after_reply
+				AND r.moderation_status = 'approved' AND r.trashed_at IS NULL AND newer.id IS NULL {$unclaimed}";
+		$args = [
+			YoOhw_Support_Settings::OPTION_NAME,
+			$settings_snapshot,
+			$reply['id'],
+			$value,
+			$topic_id,
+			$reply['owner_id'],
+			$reply['created_at'],
+			$reply['actor_id'],
+		];
+		if ( $unclaimed ) {
+			$args[] = $generation;
+		}
+		// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Identifiers come from the fixed query above.
+		return 1 === $wpdb->query( $wpdb->prepare( $sql, $args ) );
+	}
+
+	public static function release_lifecycle_claim( int $topic_id, int $reply_id, string $type, string $token, string $generation ): void {
+		global $wpdb;
+		$column = 'followup' === $type ? 'lifecycle_followup_claim' : 'lifecycle_close_claim';
+		$table  = esc_sql( self::replies_table() );
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- The column is a fixed identifier and the table is escaped.
+		$wpdb->query( $wpdb->prepare( "UPDATE {$table} SET {$column} = %s WHERE topic_id = %d AND id = %d AND {$column} = %s", $generation, $topic_id, $reply_id, $token ) );
 	}
 
 	public static function due_mail_events( bool $reply, int $limit ): array {
@@ -688,7 +788,7 @@ class YoOhw_Support_Database {
 	}
 
 	private static function prepare_topic( array $row ): array {
-		unset( $row['mail_due'], $row['mail_state'] );
+		unset( $row['mail_due'], $row['mail_state'], $row['lifecycle_after_reply'] );
 		$row['id']             = absint( $row['id'] ?? 0 );
 		$row['author_id']      = absint( $row['author_id'] ?? 0 );
 		$row['category_id']    = absint( $row['category_id'] ?? 0 );
@@ -730,7 +830,7 @@ class YoOhw_Support_Database {
 	}
 
 	private static function prepare_reply( array $row ): array {
-		unset( $row['mail_due'], $row['mail_state'] );
+		unset( $row['mail_due'], $row['mail_state'], $row['lifecycle_followup_claim'], $row['lifecycle_close_claim'] );
 		$row['id']             = absint( $row['id'] ?? 0 );
 		$row['topic_id']       = absint( $row['topic_id'] ?? 0 );
 		$row['author_id']      = absint( $row['author_id'] ?? 0 );

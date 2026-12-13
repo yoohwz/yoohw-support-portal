@@ -47,8 +47,9 @@ wp_clear_scheduled_hook( 'yoohw_send_admin_followup_notice' );
 
 wp_unschedule_hook( 'yoohw_retry_topic_notification' );
 wp_unschedule_hook( 'yoohw_isolated_mail' );
+wp_unschedule_hook( 'yoohw_isolated_lifecycle' );
 
-foreach ( [ 'auto_resolve', 'close_notice', 'admin_followup' ] as $yoohw_support_job ) {
+foreach ( [ 'auto_resolve', 'close_notice', 'admin_followup', 'isolated_lifecycle' ] as $yoohw_support_job ) {
 	delete_option( 'yoohw_support_cursor_' . $yoohw_support_job );
 	delete_option( 'yoohw_support_lock_' . $yoohw_support_job );
 }
