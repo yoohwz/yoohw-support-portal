@@ -262,8 +262,13 @@ class YoOhw_Support_Topics_List_Table extends WP_List_Table {
 			return parent::handle_row_actions( $item, $column_name, $primary );
 		}
 		$trashed = ! empty( $item['trashed_at'] );
-		return $this->row_actions(
-			[ ( $trashed ? 'restore' : 'trash' ) => YoOhw_Support_Admin_Topics::trash_action_button( $item['id'], $trashed, false ) ]
-		);
+		$actions = [];
+		if ( ! $trashed ) {
+			$url = add_query_arg( 'topic_id', $item['id'], $this->list_url );
+			$actions['edit']  = sprintf( '<a href="%1$s">%2$s</a>', esc_url( add_query_arg( 'topic_edit', 'full', $url ) ), esc_html__( 'Edit', 'yoohw-support-portal' ) );
+			$actions['quick'] = sprintf( '<a href="%1$s">%2$s</a>', esc_url( add_query_arg( 'topic_edit', 'quick', $url ) ), esc_html__( 'Quick Edit', 'yoohw-support-portal' ) );
+		}
+		$actions[ $trashed ? 'restore' : 'trash' ] = YoOhw_Support_Admin_Topics::trash_action_button( $item['id'], $trashed, false );
+		return $this->row_actions( $actions );
 	}
 }

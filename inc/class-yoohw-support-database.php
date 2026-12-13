@@ -148,6 +148,28 @@ class YoOhw_Support_Database {
 		return (int) $wpdb->insert_id;
 	}
 
+	/** @return int|false Changed rows, or false if the write failed. */
+	public static function edit_topic( array $previous, string $title, int $category_id, ?string $content ) {
+		global $wpdb;
+
+		if ( ! self::schema_is_ready() ) {
+			return false;
+		}
+
+		$table       = esc_sql( self::topics_table() );
+		$content_sql = null === $content ? '' : 'content = %s,';
+		$values      = null === $content ? [] : [ $content ];
+		$values      = array_merge(
+			$values,
+			[ $title, $category_id, current_time( 'mysql', true ), $previous['id'], $previous['title'], $previous['category_id'], $previous['content'] ]
+		);
+		$sql         = "UPDATE {$table} SET {$content_sql} title = %s, category_id = %d, updated_at = %s
+			WHERE id = %d AND trashed_at IS NULL AND BINARY title = %s AND category_id = %d AND BINARY content = %s";
+
+		// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Fixed content clause, escaped table and prepared values.
+		return $wpdb->query( $wpdb->prepare( $sql, $values ) );
+	}
+
 	public static function update_topic_attachments( int $topic_id, array $attachment_ids ): bool {
 		global $wpdb;
 

@@ -74,6 +74,12 @@ class YoOhw_Support_Admin_Topics {
 			wp_die( esc_html__( 'You are not allowed to view support topics on this screen.', 'yoohw-support-portal' ), '', [ 'response' => 403 ] );
 		}
 
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- The edit handler verifies its topic-specific nonce before writing.
+		if ( isset( $_POST['yoohw_topic_edit'] ) ) {
+			self::save_topic_edit();
+			return;
+		}
+
 		$redirect = self::posted_list_args();
 
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- The reply handler verifies a nonce bound to the topic before writing.
@@ -130,6 +136,93 @@ class YoOhw_Support_Admin_Topics {
 		$redirect['yoohw_bulk_count']  = (int) $count;
 		wp_safe_redirect( self::page_url( $redirect ), 303 );
 		exit;
+	}
+
+	private static function save_topic_edit(): void {
+		if ( ! current_user_can( YoOhw_Support_Capabilities::MANAGE_TOPICS ) ) {
+			wp_die( esc_html__( 'You are not allowed to manage support topics.', 'yoohw-support-portal' ), '', [ 'response' => 403 ] );
+		}
+
+		// phpcs:disable WordPress.Security.NonceVerification.Missing -- Action and topic ID are validated before verifying the bound nonce.
+		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- Strict allowlist below.
+		$mode = $_POST['yoohw_topic_edit'] ?? '';
+		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- Validated as a positive integer.
+		$id = self::positive_id( $_POST['return_topic'] ?? '' );
+		// phpcs:enable WordPress.Security.NonceVerification.Missing
+		if ( ! $id || ! in_array( $mode, [ 'full', 'quick' ], true ) ) {
+			wp_die( esc_html__( 'Select a valid topic to edit.', 'yoohw-support-portal' ), '', [ 'response' => 400 ] );
+		}
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- This value is the nonce being checked.
+		$nonce = isset( $_POST['_wpnonce'] ) && is_string( $_POST['_wpnonce'] ) ? sanitize_text_field( wp_unslash( $_POST['_wpnonce'] ) ) : '';
+		if ( ! wp_verify_nonce( $nonce, 'yoohw_topic_edit_' . $mode . '_' . $id ) ) {
+			wp_die( esc_html__( 'Security check failed.', 'yoohw-support-portal' ), '', [ 'response' => 403 ] );
+		}
+
+		$topic = YoOhw_Support_Database::get_topic_by_id( $id );
+		if ( ! $topic ) {
+			wp_die( esc_html__( 'Support topic not found.', 'yoohw-support-portal' ), '', [ 'response' => 404 ] );
+		}
+
+		// phpcs:disable WordPress.Security.NonceVerification.Missing -- The bound edit nonce was verified above.
+		$version = isset( $_POST['topic_edit_version'] ) && is_string( $_POST['topic_edit_version'] ) ? sanitize_text_field( wp_unslash( $_POST['topic_edit_version'] ) ) : '';
+		$title   = isset( $_POST['topic_edit_title'] ) && is_string( $_POST['topic_edit_title'] ) ? sanitize_text_field( wp_unslash( $_POST['topic_edit_title'] ) ) : '';
+		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- Immediately validated as a nonnegative integer.
+		$category_input = $_POST['topic_edit_category'] ?? '';
+		$category_id = is_string( $category_input ) && '' !== $category_input
+			? filter_var( $category_input, FILTER_VALIDATE_INT, [ 'options' => [ 'min_range' => 0 ] ] )
+			: false;
+		if ( ! hash_equals( self::topic_edit_version( $topic ), $version ) ) {
+			wp_die( esc_html__( 'This topic changed while you were editing. Open it again to see the latest version.', 'yoohw-support-portal' ), '', [ 'response' => 409, 'back_link' => true ] );
+		}
+		if ( '' === $title || false === $category_id || ! array_key_exists( $category_id, self::topic_edit_categories( $topic ) ) ) {
+			wp_die( esc_html__( 'Enter a title and select an available category.', 'yoohw-support-portal' ), '', [ 'response' => 400, 'back_link' => true ] );
+		}
+
+		$content = null;
+		if ( 'full' === $mode ) {
+			// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- The shared composer sanitizes the raw editor markup.
+			$input   = isset( $_POST['topic_edit_content'] ) && is_string( $_POST['topic_edit_content'] ) ? wp_unslash( $_POST['topic_edit_content'] ) : '';
+			$content = YoOhw_Support_Composer::prepare( $input );
+			if ( is_wp_error( $content ) ) {
+				wp_die( esc_html( $content->get_error_message() ), '', [ 'response' => 400, 'back_link' => true ] );
+			}
+		}
+		// phpcs:enable WordPress.Security.NonceVerification.Missing
+
+		if ( $title !== $topic['title'] || $category_id !== $topic['category_id'] || ( null !== $content && $content !== $topic['content'] ) ) {
+			$changed = YoOhw_Support_Database::edit_topic( $topic, $title, $category_id, $content );
+			if ( false === $changed ) {
+				wp_die( esc_html__( 'The topic could not be saved.', 'yoohw-support-portal' ), '', [ 'response' => 500, 'back_link' => true ] );
+			}
+			if ( 0 === $changed ) {
+				wp_die( esc_html__( 'This topic changed while you were editing. Open it again to see the latest version.', 'yoohw-support-portal' ), '', [ 'response' => 409, 'back_link' => true ] );
+			}
+		}
+
+		wp_safe_redirect( self::page_url( [ 'topic_id' => $id, 'yoohw_bulk_result' => 'edited' ] ), 303 );
+		exit;
+	}
+
+	private static function topic_edit_version( array $topic ): string {
+		return hash( 'sha256', serialize( [ $topic['title'], $topic['category_id'], $topic['content'] ] ) );
+	}
+
+	private static function topic_edit_categories( array $topic ): array {
+		$current_id = $topic['category_id'];
+		$categories = [
+			$current_id => get_term( $current_id, 'category' ) instanceof WP_Term
+				? implode( ' / ', YoOhw_Support_Controller::isolated_category_path( $current_id ) )
+				: __( 'No current category', 'yoohw-support-portal' ),
+		];
+		$user_id           = get_current_user_id();
+		$manage_categories = current_user_can( YoOhw_Support_Capabilities::MANAGE_CATEGORIES );
+		foreach ( YoOhw_Support_Controller::topic_category_filter_options() as $category ) {
+			$id = (int) $category['term']->term_id;
+			if ( YoOhw_Shortcode::topic_category_selectable( $id, $user_id, $manage_categories ) ) {
+				$categories[ $id ] = $category['label'];
+			}
+		}
+		return $categories;
 	}
 
 	private static function posted_list_args(): array {
@@ -323,6 +416,16 @@ class YoOhw_Support_Admin_Topics {
 				wp_die( esc_html__( 'Support topic not found.', 'yoohw-support-portal' ), '', [ 'response' => 404 ] );
 			}
 
+			// phpcs:ignore WordPress.Security.NonceVerification.Recommended,WordPress.Security.ValidatedSanitizedInput -- Read-only display mode with an exact allowlist.
+			$edit = $_GET['topic_edit'] ?? '';
+			if ( in_array( $edit, [ 'full', 'quick' ], true ) ) {
+				if ( ! $can_manage || ! empty( $topic['trashed_at'] ) ) {
+					wp_die( esc_html__( 'You are not allowed to edit this support topic.', 'yoohw-support-portal' ), '', [ 'response' => 403 ] );
+				}
+				self::render_topic_edit( $topic, $edit );
+				return;
+			}
+
 			self::render_topic( $topic, $can_manage );
 			return;
 		}
@@ -386,6 +489,9 @@ class YoOhw_Support_Admin_Topics {
 				break;
 			case 'restore_reply':
 				$message = $count ? __( 'Reply restored.', 'yoohw-support-portal' ) : __( 'No reply was restored.', 'yoohw-support-portal' );
+				break;
+			case 'edited':
+				$message = __( 'Topic saved.', 'yoohw-support-portal' );
 				break;
 			case 'empty':
 				$class   = 'notice-warning';
@@ -452,6 +558,9 @@ class YoOhw_Support_Admin_Topics {
 				<div class="yoohw-topic-detail-actions">
 					<?php if ( ! $trashed ) : ?>
 						<a class="button button-primary" href="<?php echo esc_url( YoOhw_Support_Router::topic_url_by_key( $topic['public_key'] ) ); ?>"><?php esc_html_e( 'Open on portal', 'yoohw-support-portal' ); ?></a>
+						<?php if ( $can_manage ) : ?>
+							<a class="button" href="<?php echo esc_url( self::page_url( [ 'topic_id' => $topic['id'], 'topic_edit' => 'full' ] ) ); ?>"><?php esc_html_e( 'Edit topic', 'yoohw-support-portal' ); ?></a>
+						<?php endif; ?>
 					<?php endif; ?>
 					<?php if ( $can_manage ) : ?>
 						<?php echo self::trash_action_button( $topic['id'], $trashed, false ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Button output is escaped. ?>
@@ -534,6 +643,43 @@ class YoOhw_Support_Admin_Topics {
 			<?php if ( $can_manage ) : ?>
 				</form>
 			<?php endif; ?>
+		</div>
+		<?php
+	}
+
+	private static function render_topic_edit( array $topic, string $mode ): void {
+		$detail_url = self::page_url( [ 'topic_id' => $topic['id'] ] );
+		?>
+		<div class="wrap yoohw-topic-detail">
+			<h1><?php echo esc_html( 'quick' === $mode ? __( 'Quick Edit', 'yoohw-support-portal' ) : __( 'Edit topic', 'yoohw-support-portal' ) ); ?></h1>
+			<form method="post" action="<?php echo esc_url( self::page_url() ); ?>">
+				<?php wp_nonce_field( 'yoohw_topic_edit_' . $mode . '_' . $topic['id'] ); ?>
+				<input type="hidden" name="yoohw_topic_edit" value="<?php echo esc_attr( $mode ); ?>">
+				<input type="hidden" name="return_topic" value="<?php echo esc_attr( $topic['id'] ); ?>">
+				<input type="hidden" name="topic_edit_version" value="<?php echo esc_attr( self::topic_edit_version( $topic ) ); ?>">
+				<div class="yoohw-topic-panel">
+					<p>
+						<label for="topic_edit_title"><strong><?php esc_html_e( 'Title', 'yoohw-support-portal' ); ?></strong></label><br>
+						<input type="text" class="widefat" id="topic_edit_title" name="topic_edit_title" value="<?php echo esc_attr( $topic['title'] ); ?>" required>
+					</p>
+					<p>
+						<label for="topic_edit_category"><strong><?php esc_html_e( 'Category', 'yoohw-support-portal' ); ?></strong></label><br>
+						<select id="topic_edit_category" name="topic_edit_category">
+							<?php foreach ( self::topic_edit_categories( $topic ) as $id => $label ) : ?>
+								<option value="<?php echo esc_attr( $id ); ?>" <?php selected( $topic['category_id'], $id ); ?>><?php echo esc_html( $label ); ?></option>
+							<?php endforeach; ?>
+						</select>
+					</p>
+					<?php if ( 'full' === $mode ) : ?>
+						<p><label for="topic_edit_content"><strong><?php esc_html_e( 'Original message', 'yoohw-support-portal' ); ?></strong></label></p>
+						<?php wp_editor( $topic['content'], 'topic_edit_content', YoOhw_Support_Composer::editor_settings( 'topic_edit_content' ) ); ?>
+					<?php endif; ?>
+				</div>
+				<p class="submit">
+					<button class="button button-primary" type="submit"><?php esc_html_e( 'Save changes', 'yoohw-support-portal' ); ?></button>
+					<a class="button" href="<?php echo esc_url( $detail_url ); ?>"><?php esc_html_e( 'Cancel', 'yoohw-support-portal' ); ?></a>
+				</p>
+			</form>
 		</div>
 		<?php
 	}
