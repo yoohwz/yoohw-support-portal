@@ -171,7 +171,9 @@ final class YoOhw_Protected_Attachments {
 			wp_die( esc_html__( 'Attachment not found.', 'yoohw-support-portal' ), '', [ 'response' => 404 ] );
 		}
 
-		self::stream_file( $attachment_id, $file );
+		$mime = get_post_mime_type( $attachment_id ) ?: 'application/octet-stream';
+		$name = get_post_meta( $attachment_id, '_yoohw_original_filename', true ) ?: basename( $file );
+		YoOhw_Support_Private_Storage::stream( $file, $mime, $name );
 	}
 
 	public static function topic_id_for_attachment( $attachment_id ) {
@@ -283,55 +285,4 @@ final class YoOhw_Protected_Attachments {
 		return ! empty( $reply_ids );
 	}
 
-	private static function stream_file( $attachment_id, $file ) {
-		$size  = (int) filesize( $file );
-		$start = 0;
-		$end   = max( 0, $size - 1 );
-		$mime  = get_post_mime_type( $attachment_id );
-		$mime  = $mime ? $mime : 'application/octet-stream';
-		$name  = get_post_meta( $attachment_id, '_yoohw_original_filename', true );
-		$name  = $name ? sanitize_file_name( $name ) : sanitize_file_name( basename( $file ) );
-
-		if ( isset( $_SERVER['HTTP_RANGE'] ) && preg_match( '/bytes=(\d*)-(\d*)/', sanitize_text_field( wp_unslash( $_SERVER['HTTP_RANGE'] ) ), $matches ) ) {
-			$start = '' !== $matches[1] ? min( (int) $matches[1], $end ) : 0;
-			$end   = '' !== $matches[2] ? min( (int) $matches[2], $end ) : $end;
-
-			if ( $start > $end ) {
-				status_header( 416 );
-				exit;
-			}
-
-			status_header( 206 );
-			header( sprintf( 'Content-Range: bytes %d-%d/%d', $start, $end, $size ) );
-		}
-
-		while ( ob_get_level() ) {
-			ob_end_clean();
-		}
-
-		nocache_headers();
-		header( 'X-Content-Type-Options: nosniff' );
-		header( 'Accept-Ranges: bytes' );
-		header( 'Content-Type: ' . $mime );
-		header( 'Content-Length: ' . ( ( $end - $start ) + 1 ) );
-		header( 'Content-Disposition: inline; filename="' . str_replace( '"', '', $name ) . '"; filename*=UTF-8\'\'' . rawurlencode( $name ) );
-
-		$handle    = fopen( $file, 'rb' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Byte-range streaming requires a seekable handle.
-		$remaining = ( $end - $start ) + 1;
-		fseek( $handle, $start );
-
-		while ( $remaining > 0 && ! feof( $handle ) ) {
-			$chunk = fread( $handle, min( 8192, $remaining ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fread -- Streams bounded chunks without loading the full file.
-
-			if ( false === $chunk ) {
-				break;
-			}
-
-			echo $chunk; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
-			$remaining -= strlen( $chunk );
-		}
-
-		fclose( $handle ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Closes the stream opened above.
-		exit;
-	}
 }

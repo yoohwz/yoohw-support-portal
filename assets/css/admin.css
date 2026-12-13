@@ -187,3 +187,21 @@
 	border-radius: 50%;
 	background: var(--wp-admin-theme-color, #2271b1);
 }
+
+.yoohw-topic-detail ul.yoohw-attachments {
+	list-style: none;
+	padding: 0;
+}
+
+.yoohw-topic-detail .yoohw-attachment-image,
+.yoohw-topic-detail .yoohw-attachment-video {
+	display: block;
+	max-width: min(100%, 720px);
+	max-height: 480px;
+	margin-bottom: 6px;
+}
+
+.yoohw-topic-detail .yoohw-attachment-file-name {
+	margin-right: 6px;
+	overflow-wrap: anywhere;
+}

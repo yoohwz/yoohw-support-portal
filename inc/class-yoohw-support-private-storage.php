@@ -35,8 +35,33 @@ final class YoOhw_Support_Private_Storage {
 		return $path === $directory || 0 === strpos( $path, $directory . '/' );
 	}
 
+	/** Deny alternate case spellings and filesystem aliases to known web roots. */
+	private static function inside_web_root( string $path, array $roots ): bool {
+		$identities = [];
+		foreach ( array_filter( $roots ) as $root ) {
+			if ( self::within( strtolower( $path ), strtolower( $root ) ) ) {
+				return true;
+			}
+			$info = is_dir( $root ) ? stat( $root ) : false;
+			if ( $info && $info['ino'] ) {
+				$identities[ $info['dev'] . ':' . $info['ino'] ] = true;
+			}
+		}
+		for ( $ancestor = $path; $identities; $ancestor = $parent ) {
+			$info = is_dir( $ancestor ) ? stat( $ancestor ) : false;
+			if ( $info && isset( $identities[ $info['dev'] . ':' . $info['ino'] ] ) ) {
+				return true;
+			}
+			$parent = dirname( $ancestor );
+			if ( $parent === $ancestor ) {
+				break;
+			}
+		}
+		return false;
+	}
+
 	/** Requires the real HTTP document root, including on CLI. Unknown layouts fail closed. */
-	public static function root() {
+	public static function root( bool $isolated = false ) {
 		$reported_root = sanitize_text_field( wp_unslash( $_SERVER['DOCUMENT_ROOT'] ?? '' ) );
 		// realpath('') resolves cwd; an absent, empty or relative root is never evidence of web isolation.
 		$document_root = $reported_root && path_is_absolute( $reported_root ) ? realpath( $reported_root ) : false;
@@ -44,7 +69,12 @@ final class YoOhw_Support_Private_Storage {
 			return self::error( __( 'Support uploads are blocked: the web document root is unknown. Ask your administrator to configure private storage using the Support Portal attachment storage guide.', 'yoohw-support-portal' ) );
 		}
 		$uploads = wp_get_upload_dir();
-		$roots = [ $document_root, realpath( ABSPATH ), realpath( WP_CONTENT_DIR ), realpath( $uploads['basedir'] ) ];
+		$roots = [
+			$document_root,
+			realpath( ABSPATH ),
+			realpath( WP_CONTENT_DIR ),
+			realpath( $uploads['basedir'] ) ?: $uploads['basedir'],
+		];
 		// The script must actually belong to the reported web root. Do not trust a guessed CLI root.
 		if ( ! self::within( (string) realpath( ABSPATH ), $document_root ) ) {
 			return self::error( __( 'Support uploads are blocked: the WordPress and web document roots disagree. Ask your administrator to verify the hosting layout.', 'yoohw-support-portal' ) );
@@ -59,14 +89,17 @@ final class YoOhw_Support_Private_Storage {
 			return self::error( __( 'Support uploads are blocked: the private storage parent directory does not exist.', 'yoohw-support-portal' ) );
 		}
 		$base = file_exists( $base ) ? realpath( $base ) : $parent . '/' . basename( $base );
-		foreach ( $roots as $public_root ) {
-			if ( ! $base || ( $public_root && self::within( $base, $public_root ) ) ) {
-				return self::error( __( 'Support uploads are blocked: private storage resolves inside a web-served directory.', 'yoohw-support-portal' ) );
-			}
+		if ( ! $base || self::inside_web_root( $base, $roots ) ) {
+			return self::error( __( 'Support uploads are blocked: private storage resolves inside a web-served directory.', 'yoohw-support-portal' ) );
 		}
 		global $wpdb;
-		$site = substr( hash( 'sha256', site_url() . '|' . $wpdb->prefix ), 0, 24 );
+		// Isolated links can go through HTTPS wp-admin from an HTTP frontend.
+		$site_url = $isolated ? site_url( '', 'https' ) : site_url();
+		$site = substr( hash( 'sha256', $site_url . '|' . $wpdb->prefix ), 0, 24 );
 		$root = $base . '/' . $site;
+		if ( self::inside_web_root( $isolated ? $root . '/isolated-attachments' : $root, $roots ) ) {
+			return self::error( __( 'Support uploads are blocked: the site attachment directory resolves inside a web-served directory.', 'yoohw-support-portal' ) );
+		}
 		if ( ! wp_mkdir_p( $root ) || ! is_writable( $root ) || is_link( $root ) || realpath( $root ) !== $root ) {
 			return self::error( __( 'Support uploads are blocked: private storage cannot be created or written safely. Check directory ownership and permissions.', 'yoohw-support-portal' ) );
 		}
@@ -76,21 +109,57 @@ final class YoOhw_Support_Private_Storage {
 	/** Check known public mappings with a harmless canary as well as canonical root containment. */
 	public static function verify( bool $fresh = false ) {
 		$root = self::root();
-		if ( is_wp_error( $root ) ) { return $root; }
+		if ( is_wp_error( $root ) ) {
+			return $root;
+		}
+		$relative = '/' . rawurlencode( basename( dirname( $root ) ) ) . '/' . rawurlencode( basename( $root ) );
+		return self::verify_directory( $root, [ $relative ], $fresh );
+	}
+
+	/** The isolated attachment directory never shares a file family with native media. */
+	public static function isolated_directory( bool $upload = false, bool $fresh = false ) {
+		$root = self::root( true );
+		if ( is_wp_error( $root ) ) {
+			return $root;
+		}
+		$path = $root . '/isolated-attachments';
+		clearstatcache( true, $path );
+		if ( ( $upload && ! wp_mkdir_p( $path ) ) || is_link( $path ) || realpath( $path ) !== $path || ! is_dir( $path ) ) {
+			return new WP_Error( 'yoohw_isolated_storage', __( 'Private attachment storage is unavailable.', 'yoohw-support-portal' ) );
+		}
+		if ( ! $upload ) {
+			return $path;
+		}
+		$site_path = '/' . rawurlencode( basename( dirname( $root ) ) ) . '/' . rawurlencode( basename( $root ) );
+		return self::verify_directory( $path, [ $site_path . '/isolated-attachments', '/isolated-attachments' ], $fresh, true );
+	}
+
+	private static function verify_directory( string $root, array $relative_paths, bool $fresh, bool $isolated = false ) {
 		$key = 'yoohw_private_probe_' . md5( $root . '|' . sanitize_text_field( wp_unslash( $_SERVER['DOCUMENT_ROOT'] ?? '' ) ) . '|' . home_url() );
 		if ( ! $fresh && get_transient( $key ) ) { return $root; }
 		delete_transient( $key );
-		$name = 'ysp-storage-probe-' . wp_generate_password( 24, false, false ) . '.png';
+		$name = $isolated ? str_replace( '-', '', wp_generate_uuid4() ) : 'ysp-storage-probe-' . wp_generate_password( 24, false, false ) . '.png';
 		$marker = wp_generate_password( 48, false, false );
 		$probe = $root . '/' . $name;
-		if ( false === file_put_contents( $probe, $marker ) ) {
+		$handle = fopen( $probe, 'xb' );
+		if ( false === $handle ) {
 			return self::error( __( 'Support uploads are blocked: private storage write verification failed.', 'yoohw-support-portal' ) );
 		}
 		try {
-			$relative = '/' . rawurlencode( basename( dirname( $root ) ) ) . '/' . rawurlencode( basename( $root ) ) . '/' . $name;
+			$written = fwrite( $handle, $marker ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- Write only the newly reserved probe file.
+			fclose( $handle );
+			if ( strlen( $marker ) !== $written ) {
+				return self::error( __( 'Support uploads are blocked: private storage write verification failed.', 'yoohw-support-portal' ) );
+			}
 			$uploads = wp_get_upload_dir();
-			$urls = array_unique( [ home_url( $relative ), site_url( $relative ), trailingslashit( $uploads['baseurl'] ) . ltrim( $relative, '/' ) ] );
-			foreach ( $urls as $url ) {
+			$urls = [ trailingslashit( $uploads['baseurl'] ) . rawurlencode( $name ) ];
+			foreach ( $relative_paths as $relative ) {
+				$path = $relative . '/' . rawurlencode( $name );
+				$urls[] = home_url( $path );
+				$urls[] = site_url( $path );
+				$urls[] = trailingslashit( $uploads['baseurl'] ) . ltrim( $path, '/' );
+			}
+			foreach ( array_unique( $urls ) as $url ) {
 				$response = wp_remote_get( $url, [ 'timeout' => 5, 'redirection' => 3, 'limit_response_size' => 4096, 'sslverify' => 'local' !== wp_get_environment_type(), 'headers' => [ 'Cache-Control' => 'no-cache, no-store' ] ] );
 				if ( is_wp_error( $response ) || ! in_array( wp_remote_retrieve_response_code( $response ), [ 200, 403, 404 ], true ) || false !== strpos( wp_remote_retrieve_body( $response ), $marker ) ) {
 					return self::error( __( 'Support uploads are blocked: the private storage HTTP check failed. Verify loopback HTTP access and remove any web-server aliases to private storage; then run wp ysp attachments verify.', 'yoohw-support-portal' ) );
@@ -121,6 +190,69 @@ final class YoOhw_Support_Private_Storage {
 		$uploads['url'] = home_url( '/yoohw-support-private/' . basename( $root ) . $subdir );
 		// Keep the real public basedir: WordPress must store an absolute _wp_attached_file.
 		return $uploads;
+	}
+
+	/** Stream only a file path already resolved and authorized by the caller. */
+	public static function stream( string $file, string $mime, string $name, bool $download = false ): void {
+		$handle = fopen( $file, 'rb' );
+		if ( false === $handle ) {
+			nocache_headers();
+			wp_die( esc_html__( 'Attachment not found.', 'yoohw-support-portal' ), '', [ 'response' => 404 ] );
+		}
+
+		$size = (int) fstat( $handle )['size'];
+		$head = 'HEAD' === ( $_SERVER['REQUEST_METHOD'] ?? '' );
+		$range = $head ? '' : sanitize_text_field( wp_unslash( $_SERVER['HTTP_RANGE'] ?? '' ) );
+		$start = 0;
+		$end   = $size - 1;
+		while ( ob_get_level() ) {
+			ob_end_clean();
+		}
+		nocache_headers();
+		header( 'Cache-Control: private, no-store, max-age=0' );
+		header( 'X-Content-Type-Options: nosniff' );
+		header( 'Accept-Ranges: bytes' );
+
+		if ( '' !== $range ) {
+			if ( preg_match( '/^bytes=(\d*)-(\d*)$/D', $range, $matches ) && ( '' !== $matches[1] || '' !== $matches[2] ) ) {
+				if ( '' === $matches[1] ) {
+					$start = max( 0, $size - (int) $matches[2] );
+				} else {
+					$start = (int) $matches[1];
+					$end = '' === $matches[2] ? $end : min( $end, (int) $matches[2] );
+				}
+			} else {
+				$start = $size;
+			}
+			if ( $start > $end || 0 !== fseek( $handle, $start ) ) {
+				fclose( $handle );
+				status_header( 416 );
+				header( 'Content-Range: bytes */' . $size );
+				header( 'Content-Length: 0' );
+				exit;
+			}
+			status_header( 206 );
+			header( sprintf( 'Content-Range: bytes %d-%d/%d', $start, $end, $size ) );
+		}
+
+		$name = sanitize_file_name( $name );
+		$fallback = preg_replace( '/[^a-zA-Z0-9._-]/', '_', $name );
+		$disposition = $download ? 'attachment' : 'inline';
+		$remaining = $end - $start + 1;
+		header( 'Content-Type: ' . $mime );
+		header( 'Content-Length: ' . $remaining );
+		header( 'Content-Disposition: ' . $disposition . '; filename="' . $fallback . '"; filename*=UTF-8\'\'' . rawurlencode( $name ) );
+
+		while ( ! $head && $remaining > 0 && ! feof( $handle ) ) {
+			$chunk = fread( $handle, min( 8192, $remaining ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fread -- Bounded response streaming.
+			if ( false === $chunk || '' === $chunk ) {
+				break;
+			}
+			echo $chunk; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Authorized binary response.
+			$remaining -= strlen( $chunk );
+		}
+		fclose( $handle );
+		exit;
 	}
 
 	/** Include every core-generated member of an attachment family; never coerce traversal to basename. */
@@ -299,12 +431,12 @@ final class YoOhw_Support_Private_Storage {
 
 	/** wp ysp attachments inventory [--after=<id>] [--limit=<n>] | secure <id> [--stage-only] */
 	public static function command( array $args, array $options ): void {
-		if ( YoOhw_Support_Settings::uses_isolated_storage() ) { WP_CLI::error( 'Select WordPress posts/comments storage; isolated mode does not migrate attachments.' ); }
 		if ( 'verify' === ( $args[0] ?? '' ) ) {
-			$result = self::verify( true );
+			$result = YoOhw_Support_Settings::uses_isolated_storage() ? self::isolated_directory( true, true ) : self::verify( true );
 			if ( is_wp_error( $result ) ) { WP_CLI::error( $result->get_error_message() ); }
 			WP_CLI::success( 'Private storage filesystem and HTTP checks passed. Hosting aliases must also be audited by the operator.' ); return;
 		}
+		if ( YoOhw_Support_Settings::uses_isolated_storage() ) { WP_CLI::error( 'Select WordPress posts/comments storage; isolated mode does not migrate attachments.' ); }
 		if ( 'secure' === ( $args[0] ?? '' ) && ! empty( $args[1] ) && ctype_digit( $args[1] ) ) {
 			$result = self::secure( (int) $args[1], isset( $options['stage-only'] ) );
 			if ( is_wp_error( $result ) ) { WP_CLI::error( $result->get_error_message() ); }

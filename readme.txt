@@ -8,13 +8,13 @@ Stable tag: 1.1.4
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
-Create a private customer support portal with topics, replies, theme shortcodes, and protected attachments in WordPress posts/comments mode.
+Create a private customer support portal with topics, replies, theme shortcodes, and protected attachments.
 
 == Description ==
 
 Support Portal brings private customer support into your WordPress site. Customers sign in to open topics, reply to your team, and track their conversations. Authorized support staff can view and manage customer topics from the portal.
 
-Use a dedicated support area or embed individual forms and topic lists in pages built with your theme. Both storage modes support topic emails. WordPress posts/comments storage also supports protected attachments and automatic resolution.
+Use a dedicated support area or embed individual forms and topic lists in pages built with your theme. Both storage modes support topic emails, protected attachments, and automatic resolution.
 
 = Customer conversations =
 
@@ -39,15 +39,11 @@ Use a dedicated support area or embed individual forms and topic lists in pages 
 
 * Optional email notifications for new topics and replies in either storage mode, with sender settings and a sample preview and test.
 
-The following features require WordPress posts/comments storage:
-
 * Protected image, video, and ZIP attachments stored outside the web document root and delivered through authorization checks.
 * Separate upload switches for new topics and replies, with configurable file counts, sizes, allowed file groups, and previews or download links.
 * Support follow-up and topic-closing reminders with configurable timing.
 * Automatic topic resolution after a configurable period without a customer response to the latest support reply.
 * Shared Working days for auto-resolve and reminders, with timers and actions paused on unselected weekdays according to the WordPress timezone.
-
-These features are unavailable in isolated storage. Saved native-mode preferences are retained when using isolated storage.
 
 = Two storage modes =
 
@@ -73,7 +69,7 @@ Topic details and replies open in the dedicated portal. See the FAQ for theme se
 1. Install Support Portal from Plugins > Add New, or upload the plugin ZIP, then activate it.
 2. Complete the first-run setup wizard and choose your storage mode.
 3. Open Settings > Support Portal > General to configure appearance, support features, and topic lifecycle settings.
-4. For WordPress posts/comments storage, review the Emails tab and verify that your hosting supports private attachment storage if you need uploads.
+4. Review the Emails tab and verify that your hosting supports private attachment storage if you need uploads.
 5. Create or assign customer and staff accounts. Configure support capabilities and category access as needed.
 6. Optionally add the support shortcodes to theme pages and exclude those pages from caches.
 7. Test the customer and staff experience, attachment access, and email delivery before opening the portal to users.
@@ -90,13 +86,13 @@ Yes, but switching does not migrate, merge, or delete conversations. The portal 
 
 = What attachment options are available? =
 
-In WordPress posts/comments storage, enable uploads separately for new topics and replies. Set 1–20 files per submission, 1–1024 MB per file, and permitted image, video, or ZIP groups. WordPress and PHP limits may reduce the effective upload size. Selecting no file groups disables new uploads.
+In either storage mode, enable uploads separately for new topics and replies. Both upload switches are off by default in isolated storage. Set 1–20 files per submission, 1–1024 MB per file, and permitted image, video, or ZIP groups. WordPress and PHP limits may reduce the effective upload size. Selecting no file groups disables new uploads.
 
-Choose image/video previews or download links only for existing attachments. Disabling uploads or removing an allowed group does not delete or hide existing files or change their protected download permissions. Uploads are unavailable in isolated storage.
+Choose image/video previews or download links only for existing attachments. Disabling uploads or removing an allowed group does not delete or hide existing files or change their protected download permissions.
 
 = How are attachments protected? =
 
-New support attachments and generated image variants are stored outside the public uploads path and served through an authorization check. Their private storage directory is outside the web document root. Downloads require authorization for the related conversation. PHP must be able to write to the private directory, and the plugin must be able to verify the storage location; uploads are rejected when verification fails.
+New support attachments and generated image variants are stored outside the public uploads path and served through an authorization check. Isolated storage previews originals and stores no Media Library records. Isolated uploads require PHP Fileinfo. Their private storage directory is outside the web document root. Downloads require authorization for the related conversation. PHP must be able to write to the private directory, and the plugin must be able to verify the storage location; uploads are rejected when verification fails.
 
 The hosting operator must ensure that aliases, other virtual hosts, symlinks, or CDN mappings do not expose this directory. Include it in private backups. See `inc/attachment-storage.md` in the plugin for hosting requirements and configuration.
 
@@ -154,7 +150,7 @@ The latest release is listed below. The full changelog, including older versions
 
 == Privacy ==
 
-Support data can include account identifiers, names, message content, timestamps, categories, status, and, in WordPress posts/comments storage, uploaded files. Conversations and files are stored on your WordPress site. Notifications may include conversation details and links, processed through your configured mail transport.
+Support data can include account identifiers, names, message content, timestamps, categories, status, and uploaded files. Conversations and files are stored on your WordPress site. Notifications may include conversation details and links, processed through your configured mail transport.
 
 The plugin adds suggested text to the WordPress privacy-policy guide. Site owners are responsible for access policies, retention, private backups, and verified export or erasure requests.
 

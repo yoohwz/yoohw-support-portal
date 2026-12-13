@@ -83,7 +83,12 @@ def protected_attachment_contract() -> None:
         "admin_post_" + "' . self::ACTION",
         "admin_post_nopriv_" + "' . self::ACTION",
         "YoOhw_Support_Private_Storage::upload_directory",
+        "YoOhw_Support_Private_Storage::stream(",
+    )
+    require(
+        "inc/class-yoohw-support-private-storage.php",
         "X-Content-Type-Options: nosniff",
+        "Cache-Control: private, no-store, max-age=0",
     )
 
     serve = function_body(path, "serve")
@@ -141,6 +146,34 @@ def protected_attachment_contract() -> None:
         "'fields'  => 'ids'",
     ):
         assert fragment in access, f"current_user_can_access_topic(): missing {fragment}"
+
+
+def isolated_attachment_contract() -> None:
+    route = "inc/class-yoohw-isolated-attachments.php"
+    serve = function_body(route, "serve")
+    require_compact(
+        serve, "isolated attachment serve",
+        "wp_verify_nonce( $nonce, self::nonce_action( $topic_id, $reply_id, $key ) )",
+        "self::resolve( $topic_id, $reply_id, $key )",
+        "YoOhw_Support_Private_Storage::stream(",
+    )
+    resolve = function_body(route, "resolve")
+    require_compact(
+        resolve, "isolated file access",
+        "YoOhw_Support_Settings::uses_isolated_storage()",
+        "is_user_logged_in()",
+        "YoOhw_Support_Database::get_attachment_record( $topic_id, $reply_id )",
+        "YoOhw_Support_Controller::current_user_can_view_isolated_topic( $record )",
+        "clearstatcache( true, $path );",
+        "is_link( $path ) || realpath( $path ) !== $path",
+    )
+    require(
+        "inc/class-yoohw-support-database.php",
+        "r.id = %d AND t.trashed_at IS NULL AND r.trashed_at IS NULL AND r.moderation_status = 'approved'",
+        "LOCK IN SHARE MODE",
+    )
+    require(route, "is_uploaded_file(", "move_uploaded_file(", "attachment_manifest_exists(")
+    forbid(route, "wp_insert_attachment(", "media_handle_upload(")
 
 
 def private_topic_authorization_contract() -> None:
@@ -368,6 +401,7 @@ def readme_storage_contract() -> None:
 
 def main() -> None:
     protected_attachment_contract()
+    isolated_attachment_contract()
     private_topic_authorization_contract()
     rest_privacy_contract()
     storage_contract()

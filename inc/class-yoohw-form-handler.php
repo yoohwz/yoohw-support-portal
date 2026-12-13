@@ -49,7 +49,9 @@ class YoOhw_Form_Handler {
             }
         }
 
-		YoOhw_Shortcode::validate_attachment_uploads();
+		if ( ! YoOhw_Support_Settings::uses_isolated_storage() ) {
+			YoOhw_Shortcode::validate_attachment_uploads();
+		}
 
 		$title = sanitize_text_field( wp_unslash( $_POST['yoohw_post_title'] ) );
 
@@ -83,7 +85,8 @@ class YoOhw_Form_Handler {
 		}
 
 		if ( YoOhw_Support_Settings::uses_isolated_storage() ) {
-			$topic_id = YoOhw_Support_Database::create_topic(
+			$topic_id = YoOhw_Isolated_Attachments::submit(
+				'topic',
 				[
 					'title'       => $title,
 					'content'     => $content,
@@ -93,7 +96,7 @@ class YoOhw_Form_Handler {
 			);
 
 			if ( is_wp_error( $topic_id ) ) {
-				wp_die( esc_html( $topic_id->get_error_message() ) );
+				YoOhw_Isolated_Attachments::submission_error( $topic_id, 500 );
 			}
 
 			$topic = YoOhw_Support_Database::get_topic_by_id( $topic_id );

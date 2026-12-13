@@ -1,8 +1,11 @@
 # Support Portal attachment storage
 
 Version 1.1.0 stores new support files outside the web document root. Attachments
-retain their WordPress IDs, topic/reply ownership, original names, generated image
-sizes, and authorized download links. Isolated storage still does not accept uploads.
+in WordPress posts/comments mode retain their WordPress IDs and generated image
+sizes. Isolated files are stored in the site’s private `isolated-attachments`
+subdirectory using generated identifiers. The owning record holds the file list.
+Isolated previews use originals, without Media Library records. PHP Fileinfo is
+required for isolated uploads.
 Activation and storage-mode switches never move or delete existing attachments.
 
 ## Hosting prerequisites
@@ -41,8 +44,10 @@ wp --exec='$_SERVER["DOCUMENT_ROOT"]="/actual/server/document-root";' ysp attach
 ```
 
 Do not guess a root merely to make the check pass. An administrator notice reports
-storage errors. The command verifies the known public mappings; the operator still
-owns the alias/CDN audit.
+storage errors. The command verifies the known public mappings for the active storage mode. The
+operator still owns the alias/CDN audit, including direct access to the isolated
+subdirectory. A PHP interruption during an upload can leave unreachable bytes in
+private storage. Activation, ordinary Trash, and uninstall preserve uploaded files.
 
 ## Upgrade from 1.0.0: secure existing files explicitly
 

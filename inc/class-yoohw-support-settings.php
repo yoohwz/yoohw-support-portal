@@ -73,6 +73,12 @@ class YoOhw_Support_Settings {
 			'attachment_max_size_mb'     => 5,
 			'attachment_types'           => [ 'images', 'video', 'zip' ],
 			'attachment_display'         => 'preview',
+			'isolated_allow_topic_attachments' => '0',
+			'isolated_allow_reply_attachments' => '0',
+			'isolated_attachment_max_count'    => 5,
+			'isolated_attachment_max_size_mb'  => 5,
+			'isolated_attachment_types'        => [ 'images', 'video', 'zip' ],
+			'isolated_attachment_display'      => 'preview',
 			'collapse_older_replies'     => '1',
 			'reply_batch_size'           => 5,
 			'topics_per_page'            => 8,
@@ -191,14 +197,18 @@ class YoOhw_Support_Settings {
 		return is_scalar( $value ) && is_numeric( $value ) ? max( 1, min( $maximum, (int) $value ) ) : $default;
 	}
 
+	private static function attachment_prefix(): string {
+		return self::uses_isolated_storage() ? 'isolated_' : '';
+	}
+
 	public static function attachment_max_count(): int {
-		$limit = self::bounded_number( self::get()['attachment_max_count'], 5, 20 );
+		$limit = self::bounded_number( self::get()[ self::attachment_prefix() . 'attachment_max_count' ], 5, 20 );
 		$server_limit = ini_get( 'max_file_uploads' );
 		return is_numeric( $server_limit ) ? max( 0, min( $limit, (int) $server_limit ) ) : $limit;
 	}
 
 	public static function attachment_max_bytes(): int {
-		$mb = self::bounded_number( self::get()['attachment_max_size_mb'], 5, 1024 );
+		$mb = self::bounded_number( self::get()[ self::attachment_prefix() . 'attachment_max_size_mb' ], 5, 1024 );
 		return max( 0, min( $mb * MB_IN_BYTES, wp_max_upload_size() ) );
 	}
 
@@ -210,13 +220,13 @@ class YoOhw_Support_Settings {
 		return self::bounded_number( self::get()['reply_batch_size'], 5, 100 );
 	}
 
-	public static function attachment_mimes(): array {
+	public static function attachment_mimes( ?array $selected = null ): array {
 		$groups = [
 			'images' => [ 'jpg|jpeg' => 'image/jpeg', 'png' => 'image/png', 'webp' => 'image/webp', 'gif' => 'image/gif' ],
 			'video'  => [ 'mp4' => 'video/mp4', 'webm' => 'video/webm', 'mov|qt' => 'video/quicktime' ],
 			'zip'    => [ 'zip' => 'application/zip' ],
 		];
-		$selected = self::get()['attachment_types'];
+		$selected = $selected ?? self::get()[ self::attachment_prefix() . 'attachment_types' ];
 		$mimes = [];
 		foreach ( is_array( $selected ) ? $selected : [] as $group ) {
 			if ( is_string( $group ) && isset( $groups[ $group ] ) ) {
@@ -228,8 +238,7 @@ class YoOhw_Support_Settings {
 
 	public static function uploads_enabled( string $context ): bool {
 		return in_array( $context, [ 'topic', 'reply' ], true )
-			&& ! self::uses_isolated_storage()
-			&& self::feature_enabled( 'allow_' . $context . '_attachments' )
+			&& self::feature_enabled( self::attachment_prefix() . 'allow_' . $context . '_attachments' )
 			&& self::attachment_max_count() > 0 && self::attachment_max_bytes() > 0
 			&& ! empty( self::attachment_mimes() );
 	}
@@ -244,7 +253,7 @@ class YoOhw_Support_Settings {
 	}
 
 	public static function attachment_previews_enabled(): bool {
-		return 'links' !== self::get()['attachment_display'];
+		return 'links' !== self::get()[ self::attachment_prefix() . 'attachment_display' ];
 	}
 
 	public static function wordpress_reply_avatars_enabled(): bool {
@@ -254,27 +263,28 @@ class YoOhw_Support_Settings {
 	public static function render_attachment_options(): void {
 		$settings = self::get();
 		$name = self::OPTION_NAME;
+		$prefix = self::attachment_prefix();
 		?>
-		<p class="description"><?php esc_html_e( 'Uploads are available only with WordPress posts/comments storage. Disabling new uploads does not remove or hide existing files. Existing files keep their protected download links.', 'yoohw-support-portal' ); ?></p>
-		<fieldset class="yoohw-feature-options" <?php disabled( self::uses_isolated_storage() ); ?>>
+		<p class="description"><?php esc_html_e( 'Attachment settings apply to the selected storage mode. Existing files keep their protected download links when new uploads are disabled.', 'yoohw-support-portal' ); ?></p>
+		<fieldset class="yoohw-feature-options">
 			<legend class="screen-reader-text"><?php esc_html_e( 'Attachment options', 'yoohw-support-portal' ); ?></legend>
 			<?php foreach ( [ 'allow_topic_attachments' => __( 'Allow attachments in new topics', 'yoohw-support-portal' ), 'allow_reply_attachments' => __( 'Allow attachments in replies', 'yoohw-support-portal' ) ] as $key => $label ) : ?>
-				<label><input type="hidden" name="<?php echo esc_attr( $name . '[' . $key . ']' ); ?>" value="0"><input type="checkbox" name="<?php echo esc_attr( $name . '[' . $key . ']' ); ?>" value="1" <?php checked( self::feature_enabled( $key ) ); ?>> <?php echo esc_html( $label ); ?></label>
+				<label><input type="hidden" name="<?php echo esc_attr( $name . '[' . $prefix . $key . ']' ); ?>" value="0"><input type="checkbox" name="<?php echo esc_attr( $name . '[' . $prefix . $key . ']' ); ?>" value="1" <?php checked( self::feature_enabled( $prefix . $key ) ); ?>> <?php echo esc_html( $label ); ?></label>
 			<?php endforeach; ?>
-			<label><?php esc_html_e( 'Maximum files per submission', 'yoohw-support-portal' ); ?> <input type="number" class="small-text" name="<?php echo esc_attr( $name . '[attachment_max_count]' ); ?>" min="1" max="20" step="1" value="<?php echo esc_attr( self::bounded_number( $settings['attachment_max_count'], 5, 20 ) ); ?>"></label>
-			<label><?php esc_html_e( 'Maximum size per file (MB)', 'yoohw-support-portal' ); ?> <input type="number" class="small-text" name="<?php echo esc_attr( $name . '[attachment_max_size_mb]' ); ?>" min="1" max="1024" step="1" value="<?php echo esc_attr( self::bounded_number( $settings['attachment_max_size_mb'], 5, 1024 ) ); ?>"></label>
+			<label><?php esc_html_e( 'Maximum files per submission', 'yoohw-support-portal' ); ?> <input type="number" class="small-text" name="<?php echo esc_attr( $name . '[' . $prefix . 'attachment_max_count]' ); ?>" min="1" max="20" step="1" value="<?php echo esc_attr( self::bounded_number( $settings[ $prefix . 'attachment_max_count' ], 5, 20 ) ); ?>"></label>
+			<label><?php esc_html_e( 'Maximum size per file (MB)', 'yoohw-support-portal' ); ?> <input type="number" class="small-text" name="<?php echo esc_attr( $name . '[' . $prefix . 'attachment_max_size_mb]' ); ?>" min="1" max="1024" step="1" value="<?php echo esc_attr( self::bounded_number( $settings[ $prefix . 'attachment_max_size_mb' ], 5, 1024 ) ); ?>"></label>
 			<p class="description"><?php /* translators: 1: Effective file count, 2: Effective file-size limit. */ echo esc_html( sprintf( __( 'Current effective limit: %1$d files, %2$s each. WordPress/PHP limits can lower your configured limits.', 'yoohw-support-portal' ), self::attachment_max_count(), size_format( self::attachment_max_bytes() ) ) ); ?></p>
 			<fieldset>
 				<legend><?php esc_html_e( 'Allowed file groups', 'yoohw-support-portal' ); ?></legend>
-				<input type="hidden" name="<?php echo esc_attr( $name . '[attachment_types][]' ); ?>" value="">
+				<input type="hidden" name="<?php echo esc_attr( $name . '[' . $prefix . 'attachment_types][]' ); ?>" value="">
 				<?php foreach ( [ 'images' => __( 'Images (JPG, PNG, WebP, GIF)', 'yoohw-support-portal' ), 'video' => __( 'Videos (MP4, WebM, MOV)', 'yoohw-support-portal' ), 'zip' => __( 'ZIP archives', 'yoohw-support-portal' ) ] as $key => $label ) : ?>
-					<label><input type="checkbox" name="<?php echo esc_attr( $name . '[attachment_types][]' ); ?>" value="<?php echo esc_attr( $key ); ?>" <?php checked( in_array( $key, (array) $settings['attachment_types'], true ) ); ?>> <?php echo esc_html( $label ); ?></label>
+					<label><input type="checkbox" name="<?php echo esc_attr( $name . '[' . $prefix . 'attachment_types][]' ); ?>" value="<?php echo esc_attr( $key ); ?>" <?php checked( in_array( $key, (array) $settings[ $prefix . 'attachment_types' ], true ) ); ?>> <?php echo esc_html( $label ); ?></label>
 				<?php endforeach; ?>
 				<p class="description"><?php esc_html_e( 'Select at least one group to accept new files. These choices do not change access to existing files.', 'yoohw-support-portal' ); ?></p>
 			</fieldset>
 			<div>
 				<label for="yoohw-attachment-display"><?php esc_html_e( 'Display existing attachments', 'yoohw-support-portal' ); ?></label>
-				<select id="yoohw-attachment-display" name="<?php echo esc_attr( $name . '[attachment_display]' ); ?>">
+				<select id="yoohw-attachment-display" name="<?php echo esc_attr( $name . '[' . $prefix . 'attachment_display]' ); ?>">
 					<option value="preview" <?php selected( self::attachment_previews_enabled() ); ?>><?php esc_html_e( 'Preview images and videos', 'yoohw-support-portal' ); ?></option>
 					<option value="links" <?php selected( ! self::attachment_previews_enabled() ); ?>><?php esc_html_e( 'Download links only', 'yoohw-support-portal' ); ?></option>
 				</select>
@@ -605,18 +615,30 @@ class YoOhw_Support_Settings {
 			$clean[ $key ] = '' !== $label ? $label : $default;
 		}
 
-		// Preserve omitted feature fields and the lifecycle settings of the other storage mode.
+		// Keep attachment and lifecycle options separate across storage modes.
 		$prefix = self::STORAGE_ISOLATED === $current['dedicated_portal_mode'] ? 'isolated_' : '';
-		foreach ( [ 'allow_topic_attachments', 'allow_reply_attachments', 'collapse_older_replies' ] as $key ) {
-			$raw = $value[ $key ] ?? $current[ $key ];
-			$clean[ $key ] = in_array( $raw, [ '1', 1, true ], true ) ? '1' : '0';
-		}
-		foreach ( [ 'attachment_max_count' => 20, 'attachment_max_size_mb' => 1024, 'reply_batch_size' => 100, 'topics_per_page' => 100 ] as $key => $maximum ) {
+		$mode_input = $clean['dedicated_portal_mode'] === $current['dedicated_portal_mode'] ? $value : [];
+		$clean['collapse_older_replies'] = in_array( $value['collapse_older_replies'] ?? $current['collapse_older_replies'], [ '1', 1, true ], true ) ? '1' : '0';
+		foreach ( [ 'reply_batch_size' => 100, 'topics_per_page' => 100 ] as $key => $maximum ) {
 			$clean[ $key ] = self::bounded_number( $value[ $key ] ?? $current[ $key ], (int) $defaults[ $key ], $maximum );
 		}
-		$types = $value['attachment_types'] ?? $current['attachment_types'];
-		$clean['attachment_types'] = array_values( array_intersect( [ 'images', 'video', 'zip' ], is_array( $types ) ? array_filter( $types, 'is_string' ) : [] ) );
-		$clean['attachment_display'] = 'links' === ( $value['attachment_display'] ?? $current['attachment_display'] ) ? 'links' : 'preview';
+		foreach ( [ 'allow_topic_attachments', 'allow_reply_attachments', 'attachment_max_count', 'attachment_max_size_mb', 'attachment_types', 'attachment_display' ] as $field ) {
+			$clean[ $field ] = $current[ $field ];
+			$clean[ 'isolated_' . $field ] = $current[ 'isolated_' . $field ];
+		}
+		foreach ( [ 'allow_topic_attachments', 'allow_reply_attachments' ] as $field ) {
+			$key = $prefix . $field;
+			$clean[ $key ] = in_array( $mode_input[ $key ] ?? $current[ $key ], [ '1', 1, true ], true ) ? '1' : '0';
+		}
+		foreach ( [ 'attachment_max_count' => 20, 'attachment_max_size_mb' => 1024 ] as $field => $maximum ) {
+			$key = $prefix . $field;
+			$clean[ $key ] = self::bounded_number( $mode_input[ $key ] ?? $current[ $key ], (int) $defaults[ $key ], $maximum );
+		}
+		$key = $prefix . 'attachment_types';
+		$types = $mode_input[ $key ] ?? $current[ $key ];
+		$clean[ $key ] = array_values( array_intersect( [ 'images', 'video', 'zip' ], is_array( $types ) ? array_filter( $types, 'is_string' ) : [] ) );
+		$key = $prefix . 'attachment_display';
+		$clean[ $key ] = 'links' === ( $mode_input[ $key ] ?? $current[ $key ] ) ? 'links' : 'preview';
 		$clean['reply_avatar_mode'] = 'initials' === ( $value['reply_avatar_mode'] ?? $current['reply_avatar_mode'] ) ? 'initials' : 'wordpress';
 
 		$clean['frontend_date_time'] = $current['frontend_date_time'];
@@ -632,12 +654,11 @@ class YoOhw_Support_Settings {
 			$clean[ $field ] = $current[ $field ];
 			$clean[ 'isolated_' . $field ] = $current[ 'isolated_' . $field ];
 		}
-		$lifecycle = $clean['dedicated_portal_mode'] === $current['dedicated_portal_mode'] ? $value : [];
 		$key = $prefix . 'show_working_days';
-		$clean[ $key ] = in_array( $lifecycle[ $key ] ?? $current[ $key ], [ '1', 1, true ], true ) ? '1' : '0';
+		$clean[ $key ] = in_array( $mode_input[ $key ] ?? $current[ $key ], [ '1', 1, true ], true ) ? '1' : '0';
 		$key = $prefix . 'working_days';
-		if ( array_key_exists( $key, $lifecycle ) ) {
-			$raw = $lifecycle[ $key ];
+		if ( array_key_exists( $key, $mode_input ) ) {
+			$raw = $mode_input[ $key ];
 			$days = [];
 			$valid = is_array( $raw );
 			foreach ( is_array( $raw ) ? $raw : [] as $day ) {
@@ -659,8 +680,8 @@ class YoOhw_Support_Settings {
 		}
 
 		$key = $prefix . 'auto_resolve_hours';
-		if ( array_key_exists( $key, $lifecycle ) ) {
-			$raw = is_scalar( $lifecycle[ $key ] ) && ! is_bool( $lifecycle[ $key ] ) ? trim( (string) $lifecycle[ $key ] ) : null;
+		if ( array_key_exists( $key, $mode_input ) ) {
+			$raw = is_scalar( $mode_input[ $key ] ) && ! is_bool( $mode_input[ $key ] ) ? trim( (string) $mode_input[ $key ] ) : null;
 			$hours = '' === $raw ? 0 : filter_var( $raw, FILTER_VALIDATE_INT, [ 'options' => [ 'min_range' => 0, 'max_range' => intdiv( PHP_INT_MAX, HOUR_IN_SECONDS ) ] ] );
 			if ( null === $raw || false === $hours ) {
 				add_settings_error( 'yoohw_support_portal', 'auto_resolve_hours', __( 'Enter a non-negative whole number of hours for auto-resolve. The previous duration was retained.', 'yoohw-support-portal' ) );
@@ -799,7 +820,7 @@ class YoOhw_Support_Settings {
 				</label>
 			<?php endforeach; ?>
 		</fieldset>
-		<p class="description"><?php esc_html_e( 'After switching storage modes, configure Working days and lifecycle automation for the selected mode.', 'yoohw-support-portal' ); ?></p>
+		<p class="description"><?php esc_html_e( 'After switching storage modes, configure attachments, Working days, and lifecycle automation for the selected mode.', 'yoohw-support-portal' ); ?></p>
 		<?php
 	}
 

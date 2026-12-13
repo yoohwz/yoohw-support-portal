@@ -1149,50 +1149,7 @@ class YoOhw_Support_Controller {
 				</div>
 			</div>
 
-			<?php if ( YoOhw_Support_Settings::uploads_enabled( 'topic' ) ) : ?>
-				<div class="yoohw-field yoohw-attachment-field yoohw-reply-upload">
-				<div class="yoohw-reply-upload-heading">
-					<span class="yoohw-reply-field-label">
-						<?php YoOhw_Support_Icons::output( 'paperclip' ); ?>
-						<?php esc_html_e( 'Attachments', 'yoohw-support-portal' ); ?>
-					</span>
-					<span class="yoohw-upload-limit">
-						<?php
-						printf(
-							/* translators: 1: Maximum attachment count, 2: Maximum size per attachment. */
-							esc_html__( 'Up to %1$d files, %2$s each', 'yoohw-support-portal' ),
-							absint( YoOhw_Support_Settings::attachment_max_count() ),
-							esc_html( size_format( YoOhw_Support_Settings::attachment_max_bytes() ) )
-						);
-						?>
-					</span>
-				</div>
-				<label class="yoohw-upload-dropzone" for="yoohw_attachments">
-					<span class="yoohw-upload-dropzone-icon"><?php YoOhw_Support_Icons::output( 'paperclip' ); ?></span>
-					<span class="yoohw-upload-dropzone-title"><?php esc_html_e( 'Choose or drop files', 'yoohw-support-portal' ); ?></span>
-					<span class="yoohw-upload-dropzone-note"><?php echo esc_html( YoOhw_Support_Settings::attachment_type_label() ); ?></span>
-				</label>
-				<input
-					type="file"
-					class="yoohw-upload-input"
-					id="yoohw_attachments"
-					name="yoohw_attachments[]"
-					multiple
-					accept="<?php echo esc_attr( YoOhw_Support_Settings::attachment_accept() ); ?>"
-					data-max-files="<?php echo esc_attr( YoOhw_Support_Settings::attachment_max_count() ); ?>"
-					data-max-size="<?php echo esc_attr( YoOhw_Support_Settings::attachment_max_bytes() ); ?>"
-					aria-describedby="yoohw_attachments_selected"
-				>
-				<div
-					id="yoohw_attachments_selected"
-					class="yoohw-upload-selected is-empty"
-					data-upload-selected-for="yoohw_attachments"
-					data-empty-label="<?php esc_attr_e( 'No files selected', 'yoohw-support-portal' ); ?>"
-				>
-					<?php esc_html_e( 'No files selected', 'yoohw-support-portal' ); ?>
-				</div>
-				</div>
-			<?php endif; ?>
+			<?php self::render_attachment_input( 'topic' ); ?>
 
 			<div class="yoohw-form-actions yoohw-reply-submit-row">
 				<button type="submit" class="yoohw-button yoohw-button-primary yoohw-reply-submit">
@@ -1203,6 +1160,57 @@ class YoOhw_Support_Controller {
 		</form>
 		<?php
 		return ob_get_clean();
+	}
+
+	public static function render_attachment_input( string $context ): void {
+		if ( ! YoOhw_Support_Settings::uploads_enabled( $context ) ) {
+			return;
+		}
+		$id = 'topic' === $context ? 'yoohw_attachments' : 'yoohw_reply_attachments';
+		?>
+		<div class="yoohw-field yoohw-attachment-field yoohw-reply-upload">
+			<div class="yoohw-reply-upload-heading">
+				<span class="yoohw-reply-field-label">
+					<?php YoOhw_Support_Icons::output( 'paperclip' ); ?>
+					<?php esc_html_e( 'Attachments', 'yoohw-support-portal' ); ?>
+				</span>
+				<span class="yoohw-upload-limit">
+					<?php
+					printf(
+						/* translators: 1: Maximum attachment count, 2: Maximum size per attachment. */
+						esc_html__( 'Up to %1$d files, %2$s each', 'yoohw-support-portal' ),
+						absint( YoOhw_Support_Settings::attachment_max_count() ),
+						esc_html( size_format( YoOhw_Support_Settings::attachment_max_bytes() ) )
+					);
+					?>
+				</span>
+			</div>
+			<label class="yoohw-upload-dropzone" for="<?php echo esc_attr( $id ); ?>">
+				<span class="yoohw-upload-dropzone-icon"><?php YoOhw_Support_Icons::output( 'paperclip' ); ?></span>
+				<span class="yoohw-upload-dropzone-title"><?php esc_html_e( 'Choose or drop files', 'yoohw-support-portal' ); ?></span>
+				<span class="yoohw-upload-dropzone-note"><?php echo esc_html( YoOhw_Support_Settings::attachment_type_label() ); ?></span>
+			</label>
+			<input
+				type="file"
+				class="yoohw-upload-input"
+				id="<?php echo esc_attr( $id ); ?>"
+				name="yoohw_attachments[]"
+				multiple
+				accept="<?php echo esc_attr( YoOhw_Support_Settings::attachment_accept() ); ?>"
+				data-max-files="<?php echo esc_attr( YoOhw_Support_Settings::attachment_max_count() ); ?>"
+				data-max-size="<?php echo esc_attr( YoOhw_Support_Settings::attachment_max_bytes() ); ?>"
+				aria-describedby="<?php echo esc_attr( $id . '_selected' ); ?>"
+			>
+			<div
+				id="<?php echo esc_attr( $id . '_selected' ); ?>"
+				class="yoohw-upload-selected is-empty"
+				data-upload-selected-for="<?php echo esc_attr( $id ); ?>"
+				data-empty-label="<?php esc_attr_e( 'No files selected', 'yoohw-support-portal' ); ?>"
+			>
+				<?php esc_html_e( 'No files selected', 'yoohw-support-portal' ); ?>
+			</div>
+		</div>
+		<?php
 	}
 
 	private static function working_days_label( array $days ): string {
@@ -1820,9 +1828,8 @@ class YoOhw_Support_Controller {
 			wp_die( esc_html__( 'Reply content cannot be empty.', 'yoohw-support-portal' ) );
 		}
 
-		YoOhw_Shortcode::validate_attachment_uploads( 'yoohw_attachments', 'reply' );
-
-		$reply_id = YoOhw_Support_Database::create_reply(
+		$reply_id = YoOhw_Isolated_Attachments::submit(
+			'reply',
 			[
 				'topic_id'  => $topic_id,
 				'author_id' => get_current_user_id(),
@@ -1831,7 +1838,7 @@ class YoOhw_Support_Controller {
 		);
 
 		if ( is_wp_error( $reply_id ) ) {
-			wp_die( esc_html( $reply_id->get_error_message() ) );
+			YoOhw_Isolated_Attachments::submission_error( $reply_id, 409 );
 		}
 
 		wp_safe_redirect( YoOhw_Support_Router::topic_url( $topic ) . '#reply-' . absint( $reply_id ) );

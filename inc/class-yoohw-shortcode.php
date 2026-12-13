@@ -167,10 +167,10 @@ class YoOhw_Shortcode {
 		return YoOhw_Support_Settings::attachment_mimes();
 	}
 
-	public static function validate_attachment_uploads( $field_name = 'yoohw_attachments', string $context = 'topic' ) {
+	public static function validate_attachment_uploads( $field_name = 'yoohw_attachments', string $context = 'topic' ): array {
 		// phpcs:disable WordPress.Security.NonceVerification.Missing,WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- The caller verifies identity/nonce; PHP supplies the multipart upload fields.
 		if ( empty( $_FILES[ $field_name ] ) ) {
-			return;
+			return [];
 		}
 		$files = $_FILES[ $field_name ];
 		if ( ! is_array( $files ) || ! isset( $files['name'] ) ) {
@@ -196,7 +196,7 @@ class YoOhw_Shortcode {
 			$uploads[] = $file;
 		}
 		if ( empty( $uploads ) ) {
-			return;
+			return [];
 		}
 		if ( ! YoOhw_Support_Settings::uploads_enabled( $context ) ) {
 			wp_die( esc_html__( 'Attachments are disabled for this submission.', 'yoohw-support-portal' ), '', [ 'response' => 403 ] );
@@ -205,7 +205,7 @@ class YoOhw_Shortcode {
 			/* translators: %d: Maximum attachment count. */
 			wp_die( esc_html( sprintf( __( 'You can upload a maximum of %d attachments per submission.', 'yoohw-support-portal' ), YoOhw_Support_Settings::attachment_max_count() ) ), '', [ 'response' => 400 ] );
 		}
-		foreach ( $uploads as $file ) {
+		foreach ( $uploads as $index => $file ) {
 			if ( UPLOAD_ERR_OK !== (int) $file['error'] || ! is_file( $file['tmp_name'] ) || ! is_readable( $file['tmp_name'] ) ) {
 				wp_die( esc_html__( 'One of the attachments could not be uploaded. Please try again.', 'yoohw-support-portal' ), '', [ 'response' => 400 ] );
 			}
@@ -220,11 +220,16 @@ class YoOhw_Shortcode {
 				/* translators: %s: Allowed attachment extensions. */
 				wp_die( esc_html( sprintf( __( 'Unsupported attachment type. Allowed file types: %s.', 'yoohw-support-portal' ), YoOhw_Support_Settings::attachment_type_label() ) ), '', [ 'response' => 400 ] );
 			}
+			$uploads[ $index ]['type'] = $check['type'];
+			$uploads[ $index ]['name'] = $check['proper_filename'] ?: $file['name'];
 		}
-		$storage = YoOhw_Support_Private_Storage::upload_directory( wp_get_upload_dir() );
-		if ( ! empty( $storage['error'] ) ) {
-			wp_die( esc_html__( 'Private attachment storage is unavailable. Contact the site administrator before retrying.', 'yoohw-support-portal' ), '', [ 'response' => 503 ] );
+		if ( ! YoOhw_Support_Settings::uses_isolated_storage() ) {
+			$storage = YoOhw_Support_Private_Storage::upload_directory( wp_get_upload_dir() );
+			if ( ! empty( $storage['error'] ) ) {
+				wp_die( esc_html__( 'Private attachment storage is unavailable. Contact the site administrator before retrying.', 'yoohw-support-portal' ), '', [ 'response' => 503 ] );
+			}
 		}
+		return $uploads;
 		// phpcs:enable WordPress.Security.NonceVerification.Missing,WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
 	}
 
