@@ -92,6 +92,7 @@ if ( 'isolated' !== $mode ) {
 	$reject( [], 403 );
 	$reject( [ 'topic_id' => '1' ], 403 );
 	$assert( 403 === $bulk( [ 'bulk_action' => 'top' ] )[0], 'The bulk handler must reject inactive storage modes.' );
+	$assert( 403 === $bulk( [ 'yoohw_topic_edit' => 'quick' ] )[0], 'Isolated edits are disabled in inactive storage modes.' );
 	WP_CLI::success( "Admin topics are disabled in $mode mode." );
 	return;
 }
@@ -299,6 +300,62 @@ try {
 	$assert( 303 === $bulk( $reply_action )[0] && 2 === YoOhw_Support_Database::count_replies( $topics[0] ), 'Restoring a reply makes it visible again.' );
 	$row_request = [ 'yoohw_row_action' => 'trash:' . $topics[4], '_wpnonce' => $request['_wpnonce'] ];
 	$assert( 303 === $bulk( $row_request )[0] && null === YoOhw_Support_Database::get_topic_by_id( $topics[4] ), 'The individual topic row action is functional.' );
+
+	$edit_topic = YoOhw_Support_Database::get_topic_by_id( $topics[3] );
+	$edit_query = [ 'topic_id' => (string) $edit_topic['id'], 'topic_edit' => 'quick' ];
+	$quick_html = $read( $edit_query );
+	preg_match( '/name="topic_edit_version" value="([a-f0-9]+)"/', $quick_html, $edit_version );
+	$assert( isset( $edit_version[1] ) && ! str_contains( $quick_html, 'name="topic_edit_content"' ), 'Quick Edit shows title and category controls without exposing the editor.' );
+	$edit_request = [
+		'yoohw_topic_edit'     => 'quick',
+		'return_topic'        => (string) $edit_topic['id'],
+		'topic_edit_version'  => $edit_version[1],
+		'topic_edit_title'    => "$token renamed",
+		'topic_edit_category' => (string) $category_id,
+		'topic_edit_content'  => 'Quick Edit must ignore this body.',
+		'_wpnonce'            => wp_create_nonce( 'yoohw_topic_edit_quick_' . $edit_topic['id'] ),
+	];
+	$assert( 403 === $bulk( array_merge( $edit_request, [ 'yoohw_topic_edit' => 'full' ] ) )[0], 'A Quick Edit nonce cannot update the body.' );
+	$assert( 403 === $bulk( array_merge( $edit_request, [ 'return_topic' => (string) $topics[1] ] ) )[0], 'An edit nonce cannot change a different topic.' );
+	$assert( 400 === $bulk( array_merge( $edit_request, [ 'topic_edit_category' => (string) PHP_INT_MAX ] ) )[0], 'A missing category is rejected.' );
+	$deny_category = static function (): bool { return false; };
+	add_filter( 'yoohw_support_topic_category_selectable', $deny_category );
+	$assert( 400 === $bulk( $edit_request )[0], 'The existing category selection policy applies to reassignment.' );
+	remove_filter( 'yoohw_support_topic_category_selectable', $deny_category );
+
+	foreach ( [ 'staff', 'manager-only', 'owner' ] as $viewer ) {
+		wp_set_current_user( $viewers[ $viewer ] );
+		$reject( $edit_query, 403 );
+		$assert( 403 === $bulk( array_merge( $edit_request, [ '_wpnonce' => wp_create_nonce( 'yoohw_topic_edit_quick_' . $edit_topic['id'] ) ] ) )[0], 'Editing requires both support capabilities.' );
+	}
+	wp_set_current_user( $viewers['manager'] );
+	[ $code, $destination ] = $bulk( $edit_request );
+	$renamed = YoOhw_Support_Database::get_topic_by_id( $edit_topic['id'] );
+	$assert( 303 === $code && str_contains( $destination, 'yoohw_bulk_result=edited' ) && "$token renamed" === $renamed['title'] && $category_id === $renamed['category_id'], 'Quick Edit changes title and category and redirects to the topic.' );
+	$assert( $edit_topic['content'] === $renamed['content'] && $edit_topic['public_key'] === $renamed['public_key'] && $edit_topic['slug'] === $renamed['slug'] && $edit_topic['status'] === $renamed['status'] && $edit_topic['author_id'] === $renamed['author_id'], 'Quick Edit preserves the body, identity and status.' );
+	$assert( 409 === $bulk( $edit_request )[0], 'A stale edit form cannot overwrite newer changes.' );
+	$stale = $renamed;
+	$stale['title'] = strtoupper( $stale['title'] );
+	$assert( 0 === YoOhw_Support_Database::edit_topic( $stale, 'Concurrent write', $category_id, null ), 'The conditional write treats case-only differences as conflicts.' );
+
+	$full_html = $read( array_merge( $edit_query, [ 'topic_edit' => 'full' ] ) );
+	preg_match( '/name="topic_edit_version" value="([a-f0-9]+)"/', $full_html, $full_version );
+	$assert( isset( $full_version[1] ) && str_contains( $full_html, 'name="topic_edit_content"' ), 'Full Edit shows the editor.' );
+	$full_request = array_merge(
+		$edit_request,
+		[
+			'yoohw_topic_edit'    => 'full',
+			'topic_edit_version' => $full_version[1],
+			'topic_edit_content' => '<strong>Edited message</strong>',
+			'_wpnonce'           => wp_create_nonce( 'yoohw_topic_edit_full_' . $edit_topic['id'] ),
+		]
+	);
+	$assert( 400 === $bulk( array_merge( $full_request, [ 'topic_edit_content' => '<p>&nbsp;</p>' ] ) )[0], 'The composer rejects an empty edited body.' );
+	$assert( 303 === $bulk( $full_request )[0], 'Full Edit saves the body.' );
+	$assert( str_contains( YoOhw_Support_Database::get_topic_by_id( $edit_topic['id'] )['content'], '<strong>Edited message</strong>' ), 'The saved body preserves supported formatting.' );
+	$reject( [ 'topic_id' => (string) $topics[4], 'topic_edit' => 'quick' ], 403 );
+	$assert( 404 === $bulk( array_merge( $edit_request, [ 'return_topic' => (string) $topics[4], '_wpnonce' => wp_create_nonce( 'yoohw_topic_edit_quick_' . $topics[4] ) ] ) )[0], 'A manager cannot update a trashed topic.' );
+
 	$reject( [ 'topic_id' => [ '1' ] ], 404 );
 	$reject( [ 'topic_id' => (string) PHP_INT_MAX ], 404 );
 	foreach ( [ 0, $viewers['owner'], $viewers['other'] ] as $id ) {
