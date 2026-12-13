@@ -120,7 +120,7 @@ A closing warning must be earlier than the auto-resolve duration. Disabling emai
 
 In Support topics, **Export topics and replies (JSON)** downloads isolated conversation records for an administrator or another staff member explicitly granted export and view-all permission. The export includes messages, moderation, and Trash, so keep the file private. It contains conversation data without attachment bytes and skips deletions already pending. The JSON `complete` field reports whether the export finished reading the available records.
 
-Users with both support viewing and management permissions can use **Delete Permanently** on a trashed topic or reply. **Empty Trash** applies to the topic Trash or to trashed replies within the current topic. Review the scope and confirm before submitting. Deleting a topic also deletes its replies and the files owned by the conversation. If cleanup is interrupted, retry it from Trash.
+Users with both support viewing and management permissions can use **Delete Permanently** on a trashed topic or reply. **Empty Trash** applies to the topic Trash or to trashed replies within the current topic. Review the exact selection and confirm before submitting. Each Empty Trash confirmation covers up to 500 items. Deleting a topic also deletes its replies and the files owned by the conversation. If cleanup is interrupted, retry it from Trash.
 
 = Can visitors see dates and times in their own timezone? =
 

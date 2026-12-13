@@ -874,9 +874,14 @@ class YoOhw_Support_Database {
 	/** Use the actual result count. wpdb get_results() can mask a failed query as an empty set. */
 	private static function data_rows( string $query ): ?array {
 		global $wpdb;
-		// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- Callers pass complete prepared statements, or a fixed function call.
-		$count = $wpdb->query( $query );
-		return is_int( $count ) && ! $wpdb->last_error ? array_map( 'get_object_vars', $wpdb->last_result ) : null;
+		$show_errors = $wpdb->hide_errors();
+		try {
+			// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- Callers pass complete prepared statements or a constant query.
+			$count = $wpdb->query( $query );
+			return is_int( $count ) && ! $wpdb->last_error ? array_map( 'get_object_vars', $wpdb->last_result ) : null;
+		} finally {
+			$wpdb->show_errors( $show_errors );
+		}
 	}
 
 	/** Current stored policy for mode-scoped data tools. */
@@ -891,31 +896,26 @@ class YoOhw_Support_Database {
 		) );
 		$raw = $rows[0]['option_value'] ?? '';
 		$saved = maybe_unserialize( $raw );
-		return is_array( $saved ) && YoOhw_Support_Settings::STORAGE_ISOLATED === ( $saved['dedicated_portal_mode'] ?? '' ) ? $raw : null;
+		return is_array( $saved ) && YoOhw_Support_Settings::STORAGE_ISOLATED === ( $saved['dedicated_portal_mode'] ?? '' ) ? hash( 'sha256', $raw ) : null;
 	}
 
-	public static function trash_cutoff(): ?string {
-		$rows = self::data_rows( 'SELECT UTC_TIMESTAMP(6) AS cutoff' );
-		return $rows[0]['cutoff'] ?? null;
-	}
-
-	/** $parent = 0 is the topic Trash, otherwise the reply Trash of a single active topic. */
-	public static function trash_targets( int $parent, int $id, string $cutoff, int $after = 0 ): ?array {
+	/** Read an exact confirmation set in one statement. One extra row signals a remaining batch. */
+	public static function trash_targets( int $parent, int $id, int $limit ): ?array {
 		global $wpdb;
 		$topics  = esc_sql( self::topics_table() );
 		$replies = esc_sql( self::replies_table() );
 		if ( $parent ) {
 			return self::data_rows( $wpdb->prepare(
-				"SELECT r.id, r.trashed_at, r.purge_pending FROM {$replies} AS r INNER JOIN {$topics} AS t ON t.id = r.topic_id
-				WHERE t.id = %d AND t.trashed_at IS NULL AND r.trashed_at <= %s AND r.id > %d AND (%d = 0 OR r.id = %d)
-				ORDER BY r.id LIMIT 50",
-				$parent, $cutoff, $after, $id, $id
+				"SELECT r.id, r.trashed_at FROM {$replies} AS r INNER JOIN {$topics} AS t ON t.id = r.topic_id
+				WHERE t.id = %d AND t.trashed_at IS NULL AND r.trashed_at IS NOT NULL AND (%d = 0 OR r.id = %d)
+				ORDER BY r.id LIMIT %d",
+				$parent, $id, $id, $limit
 			) );
 		}
 		return self::data_rows( $wpdb->prepare(
-			"SELECT id, title, trashed_at, purge_pending FROM {$topics}
-			WHERE trashed_at <= %s AND id > %d AND (%d = 0 OR id = %d) ORDER BY id LIMIT 50",
-			$cutoff, $after, $id, $id
+			"SELECT id, trashed_at FROM {$topics}
+			WHERE trashed_at IS NOT NULL AND (%d = 0 OR id = %d) ORDER BY id LIMIT %d",
+			$id, $id, $limit
 		) );
 	}
 
@@ -928,7 +928,7 @@ class YoOhw_Support_Database {
 		if ( $parent ) {
 			return $wpdb->query( $wpdb->prepare(
 				"UPDATE {$topics} AS t
-				STRAIGHT_JOIN {$wpdb->options} AS o ON o.option_name = %s AND BINARY o.option_value = %s
+				STRAIGHT_JOIN {$wpdb->options} AS o ON o.option_name = %s AND SHA2(o.option_value, 256) = %s
 				STRAIGHT_JOIN {$replies} AS r ON r.topic_id = t.id
 				SET r.purge_pending = 1 WHERE t.id = %d AND t.trashed_at IS NULL
 					AND r.id = %d AND r.trashed_at = %s AND r.purge_pending = 0",
@@ -936,7 +936,7 @@ class YoOhw_Support_Database {
 			) );
 		}
 		return $wpdb->query( $wpdb->prepare(
-			"UPDATE {$topics} AS t STRAIGHT_JOIN {$wpdb->options} AS o ON o.option_name = %s AND BINARY o.option_value = %s
+			"UPDATE {$topics} AS t STRAIGHT_JOIN {$wpdb->options} AS o ON o.option_name = %s AND SHA2(o.option_value, 256) = %s
 			SET t.purge_pending = 1 WHERE t.id = %d AND t.trashed_at = %s AND t.purge_pending = 0",
 			$option, $policy, $id, $stamp
 		) );
@@ -983,13 +983,13 @@ class YoOhw_Support_Database {
 		$option  = YoOhw_Support_Settings::OPTION_NAME;
 		if ( $parent ) {
 			return $wpdb->query( $wpdb->prepare(
-				"DELETE r FROM {$replies} AS r INNER JOIN {$wpdb->options} AS o ON o.option_name = %s AND BINARY o.option_value = %s
+				"DELETE r FROM {$replies} AS r INNER JOIN {$wpdb->options} AS o ON o.option_name = %s AND SHA2(o.option_value, 256) = %s
 				WHERE r.id = %d AND r.topic_id = %d AND r.trashed_at = %s AND r.purge_pending = 1",
 				$option, $policy, $id, $parent, $stamp
 			) );
 		}
 		return $wpdb->query( $wpdb->prepare(
-			"DELETE t, r FROM {$topics} AS t INNER JOIN {$wpdb->options} AS o ON o.option_name = %s AND BINARY o.option_value = %s
+			"DELETE t, r FROM {$topics} AS t INNER JOIN {$wpdb->options} AS o ON o.option_name = %s AND SHA2(o.option_value, 256) = %s
 			LEFT JOIN {$replies} AS r ON r.topic_id = t.id
 			WHERE t.id = %d AND t.trashed_at = %s AND t.purge_pending = 1",
 			$option, $policy, $id, $stamp
@@ -1014,14 +1014,14 @@ class YoOhw_Support_Database {
 			$rows = self::data_rows( $wpdb->prepare(
 				"SELECT r.id, r.author_id, r.content, r.moderation_status, r.created_at, r.updated_at, r.trashed_at
 				FROM {$replies} AS r INNER JOIN {$topics} AS t ON t.id = r.topic_id
-				INNER JOIN {$wpdb->options} AS o ON o.option_name = %s AND BINARY o.option_value = %s
+				INNER JOIN {$wpdb->options} AS o ON o.option_name = %s AND SHA2(o.option_value, 256) = %s
 				WHERE t.id = %d AND t.purge_pending = 0 AND r.purge_pending = 0 AND r.id > %d AND r.id <= %d ORDER BY r.id LIMIT 100",
 				$option, $policy, $parent, $after, $until
 			) );
 		} else {
 			$rows = self::data_rows( $wpdb->prepare(
 				"SELECT t.id, t.author_id, t.category_id, t.title, t.content, t.status, t.created_at, t.updated_at, t.trashed_at
-				FROM {$topics} AS t INNER JOIN {$wpdb->options} AS o ON o.option_name = %s AND BINARY o.option_value = %s
+				FROM {$topics} AS t INNER JOIN {$wpdb->options} AS o ON o.option_name = %s AND SHA2(o.option_value, 256) = %s
 				WHERE t.purge_pending = 0 AND t.id > %d AND t.id <= %d ORDER BY t.id LIMIT 100",
 				$option, $policy, $after, $until
 			) );

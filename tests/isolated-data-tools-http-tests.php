@@ -92,7 +92,7 @@ $confirmation = static function ( string $url ) use ( $http, &$cookies, $assert 
 		$data[ $field->getAttribute( 'name' ) ] = $field->getAttribute( 'value' );
 	}
 	$data['purge_confirmed'] = '1';
-	$assert( ! empty( $data['_wpnonce'] ) && ! empty( $data['purge_stamp'] ), 'Confirmation POST contains a bound nonce and Trash timestamp.' );
+	$assert( ! empty( $data['_wpnonce'] ) && ! empty( $data['purge_digest'] ), 'Confirmation POST contains a bound nonce and exact selection digest.' );
 	return $data;
 };
 $topic = static function ( string $name, array $manifest = [] ) use ( &$topics, &$users, $prefix, $assert ): int {
@@ -163,20 +163,22 @@ try {
 	$messages = array_column( $rows[ $root ]['replies'], null, 'id' );
 	$assert( isset( $messages[ $trashed ]['trashed_at'] ) && 'pending' === $messages[ $pending ]['moderation_status']
 		&& 'spam' === $messages[ $spam ]['moderation_status'] && ! isset( $messages[ $outside ] ), 'Export includes the correct linked visibility states.' );
-	$assert( ! isset( $rows[ $root ]['public_key'], $rows[ $root ]['attachment_ids'], $rows[ $root ]['mail_state'] )
-		&& ! isset( $messages[ $pending ]['author_email'] ), 'The export does not include internal fields or account email fields.' );
+	$assert( ! array_intersect( [ 'public_key', 'attachment_ids', 'mail_state', 'author_email' ], array_keys( $rows[ $root ] ) )
+		&& ! array_intersect( [ 'attachment_ids', 'lifecycle_followup_claim', 'mail_state', 'author_email' ], array_keys( $messages[ $pending ] ) ), 'The export does not include internal fields or account email fields.' );
 	$read_failure = static function ( string $query ): string {
-		return false !== strpos( $query, 'SELECT r.id, r.author_id, r.content' ) ? '' : $query;
+		return false !== strpos( $query, 'SELECT r.id, r.author_id, r.content' ) ? 'SELECT * FROM yoohw_missing_data_tools_test_table' : $query;
 	};
 	$nonce_for( $users['exporter'], YoOhw_Isolated_Data_Tools::EXPORT_ACTION );
 	add_filter( 'query', $read_failure );
+	$previous_show_errors = $wpdb->show_errors();
 	ob_start();
 	try {
 		YoOhw_Isolated_Data_Tools::write_export();
 		$incomplete = json_decode( ob_get_contents(), true, 512, JSON_THROW_ON_ERROR );
-		$assert( false === $incomplete['complete'], 'A read failure with no error string still emits valid incomplete JSON.' );
+		$assert( false === $incomplete['complete'], 'A real SQL error with show_errors enabled still emits valid incomplete JSON.' );
 	} finally {
 		ob_end_clean();
+		$wpdb->show_errors( $previous_show_errors );
 		remove_filter( 'query', $read_failure );
 	}
 
@@ -186,22 +188,38 @@ try {
 	$assert( false !== strpos( $viewer, 'You are not allowed' ) && false === strpos( $viewer, 'name="purge_confirmed"' ), 'A view-only account cannot open a delete confirmation.' );
 	[ , , $active ] = $http( $confirmation_url( 'reply', $root, $deleted_later ), $cookies['manager'] );
 	$assert( false !== strpos( $active, 'There are no matching items' ) && false === strpos( $active, 'name="purge_confirmed"' ), 'An active reply cannot be confirmed for deletion.' );
-	$confirm = $confirmation( $confirmation_url( 'replies', $root ) );
+	// The second connection moves a row to Trash before the confirmation but commits afterwards.
+	$late_connection = new wpdb( DB_USER, DB_PASSWORD, DB_NAME, DB_HOST );
+	$late_connection->query( 'START TRANSACTION' );
+	try {
+		$assert( 1 === $late_connection->query( $late_connection->prepare(
+			"UPDATE {$replies_table} SET trashed_at = UTC_TIMESTAMP(6) WHERE id = %d AND topic_id = %d",
+			$deleted_later, $root
+		) ), 'Stage an uncommitted Trash move before confirmation.' );
+		$confirm = $confirmation( $confirmation_url( 'replies', $root ) );
+	} finally {
+		$late_connection->query( 'COMMIT' );
+	}
 	$assert( 403 === $http( $endpoint, $cookies['exporter'], $confirm )[0], 'Exporter without Manage topics cannot delete.' );
 	$assert( 400 === $http( $endpoint, $cookies['manager'], array_diff_key( $confirm, [ 'purge_confirmed' => true ] ) )[0], 'The irreversible POST requires an explicit confirmation.' );
 	$assert( 403 === $http( $endpoint, $cookies['manager'], array_replace( $confirm, [ 'purge_topic' => $other ] ) )[0], 'Tampering with the confirmed parent invalidates the nonce.' );
-	$assert( 403 === $http( $endpoint, $cookies['manager'], array_replace( $confirm, [ 'purge_stamp' => '2099-01-01 00:00:00.000000' ] ) )[0], 'The nonce binds the confirmed Empty Trash cutoff.' );
+	$assert( 403 === $http( $endpoint, $cookies['manager'], array_replace( $confirm, [ 'purge_digest' => str_repeat( 'a', 64 ) ] ) )[0], 'The nonce binds the exact Empty Trash selection.' );
 	$assert( 403 === $http( $endpoint . '?' . http_build_query( $confirm ), $cookies['manager'] )[0], 'A GET with valid form fields cannot delete data.' );
-	YoOhw_Support_Database::update_reply_trash( $root, $deleted_later, true );
+	$assert( 409 === $http( $endpoint, $cookies['manager'], $confirm )[0], 'A Trash transaction committed after confirmation invalidates the selection before writes.' );
+	$still_trashed = array_column( YoOhw_Support_Database::get_replies( $root, true ), null, 'id' );
+	$assert( isset( $still_trashed[ $trashed ], $still_trashed[ $deleted_later ] ) && ! $still_trashed[ $trashed ]['purge_pending'], 'A stale selection leaves even the previously confirmed items untouched.' );
+	YoOhw_Support_Database::update_reply_trash( $root, $deleted_later, false );
+	$confirm = $confirmation( $confirmation_url( 'replies', $root ) );
 	$assert( 303 === $http( $endpoint, $cookies['manager'], $confirm )[0], 'Empty reply Trash redirects after deletion.' );
 	$left = array_column( YoOhw_Support_Database::get_replies( $root, true ), null, 'id' );
 	$assert( ! isset( $left[ $trashed ] ) && isset( $left[ $deleted_later ], $left[ $spam ], $left[ $pending ] )
 		&& 1 === count( YoOhw_Support_Database::get_replies( $other, true ) ), 'Empty reply Trash preserves later, active and other-parent records.' );
 
+	YoOhw_Support_Database::update_reply_trash( $root, $deleted_later, true );
 	$confirm = $confirmation( $confirmation_url( 'reply', $root, $deleted_later ) );
 	YoOhw_Support_Database::update_reply_trash( $root, $deleted_later, false );
 	YoOhw_Support_Database::update_reply_trash( $root, $deleted_later, true );
-	$http( $endpoint, $cookies['manager'], $confirm );
+	$assert( 409 === $http( $endpoint, $cookies['manager'], $confirm )[0], 'A single-item confirmation is rejected after its Trash generation changes.' );
 	$left = array_column( YoOhw_Support_Database::get_replies( $root, true ), null, 'id' );
 	$assert( isset( $left[ $deleted_later ] ) && ! $left[ $deleted_later ]['purge_pending'], 'An old confirmation cannot claim a restored and re-trashed reply.' );
 
@@ -241,9 +259,8 @@ try {
 	YoOhw_Support_Database::update_topics_trash( [ $old_topic ], true );
 	$confirm = $confirmation( $confirmation_url( 'topics' ) );
 	YoOhw_Support_Database::update_topics_trash( [ $late_topic ], true );
-	$assert( 303 === $http( $endpoint, $cookies['manager'], $confirm )[0], 'Empty topics Trash completes.' );
-	$assert( ! YoOhw_Support_Database::get_topic_by_id( $old_topic, true ) && YoOhw_Support_Database::get_topic_by_id( $late_topic, true )
-		&& YoOhw_Support_Database::get_topic_by_id( $root ) && YoOhw_Support_Database::get_topic_by_id( $other ), 'Empty topics Trash preserves active and later entries.' );
+	$assert( 409 === $http( $endpoint, $cookies['manager'], $confirm )[0] && YoOhw_Support_Database::get_topic_by_id( $old_topic, true )
+		&& YoOhw_Support_Database::get_topic_by_id( $late_topic, true ), 'Empty topics Trash requires a fresh confirmation when its selection changes.' );
 
 	$late_confirm = $confirmation( $confirmation_url( 'topic', $late_topic ) );
 	$saved_option = get_option( YoOhw_Support_Settings::OPTION_NAME );
@@ -256,6 +273,48 @@ try {
 		$wpdb->update( $wpdb->options, [ 'option_value' => maybe_serialize( $saved_option ) ], [ 'option_name' => YoOhw_Support_Settings::OPTION_NAME ] );
 	}
 	$assert( YoOhw_Support_Database::get_topic_by_id( $late_topic, true ) !== null, 'A formerly valid confirmation cannot delete the inactive dataset.' );
+	YoOhw_Support_Database::update_topics_trash( [ $late_topic ], false );
+	$confirm = $confirmation( $confirmation_url( 'topics' ) );
+	$assert( 303 === $http( $endpoint, $cookies['manager'], $confirm )[0] && ! YoOhw_Support_Database::get_topic_by_id( $old_topic, true )
+		&& YoOhw_Support_Database::get_topic_by_id( $late_topic ) && YoOhw_Support_Database::get_topic_by_id( $root ), 'Confirmed topic Trash empties only the selected trashed rows.' );
+
+	$first_claim = $topic( 'first role revocation target' );
+	$second_claim = $topic( 'second role revocation target' );
+	YoOhw_Support_Database::update_topics_trash( [ $first_claim, $second_claim ], true );
+	$roles_key = wp_roles()->role_key;
+	$prior_roles = get_option( $roles_key );
+	$role_name = 'yoohw_synthetic_purge_role';
+	add_role( $role_name, 'Synthetic purge test', [ 'read' => true, YoOhw_Support_Capabilities::VIEW_ALL_TOPICS => true, YoOhw_Support_Capabilities::MANAGE_TOPICS => true ] );
+	$manager = new WP_User( $users['manager'] );
+	$manager->remove_cap( YoOhw_Support_Capabilities::VIEW_ALL_TOPICS );
+	$manager->remove_cap( YoOhw_Support_Capabilities::MANAGE_TOPICS );
+	$manager->set_role( $role_name );
+	$nonce_for( $users['manager'], YoOhw_Isolated_Data_Tools::PURGE_ACTION );
+	$revoked = get_option( $roles_key );
+	unset( $revoked[ $role_name ]['capabilities'][ YoOhw_Support_Capabilities::MANAGE_TOPICS ] );
+	$revoke = null;
+	$revoke = static function ( string $query ) use ( &$revoke, $wpdb, $revoked, $roles_key ): string {
+		if ( false !== strpos( $query, 'SET t.purge_pending = 1' ) ) {
+			remove_filter( 'query', $revoke );
+			$wpdb->update( $wpdb->options, [ 'option_value' => maybe_serialize( $revoked ) ], [ 'option_name' => $roles_key ] );
+		}
+		return $query;
+	};
+	$targets = YoOhw_Support_Database::trash_targets( 0, 0, 500 );
+	add_filter( 'query', $revoke );
+	try {
+		$method = new ReflectionMethod( YoOhw_Isolated_Data_Tools::class, 'purge_trash' );
+		$method->setAccessible( true );
+		$result = $method->invoke( null, 0, $targets );
+		$assert( [ 0, true ] === $result && ! empty( YoOhw_Support_Database::get_topic_by_id( $first_claim, true )['purge_pending'] )
+			&& empty( YoOhw_Support_Database::get_topic_by_id( $second_claim, true )['purge_pending'] ), 'Revoking an autoloaded role capability prevents the next confirmed item from being claimed.' );
+	} finally {
+		remove_filter( 'query', $revoke );
+		$wpdb->update( $wpdb->options, [ 'option_value' => maybe_serialize( $prior_roles ) ], [ 'option_name' => $roles_key ] );
+		wp_cache_delete( 'alloptions', 'options' );
+		wp_cache_delete( $roles_key, 'options' );
+		wp_roles()->for_site();
+	}
 	WP_CLI::log( "isolated-data-tools-http-ok: $checks checks" );
 } finally {
 	wp_set_current_user( 0 );

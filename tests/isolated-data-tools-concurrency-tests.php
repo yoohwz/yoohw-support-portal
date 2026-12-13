@@ -56,7 +56,7 @@ try {
 					return $parent ? YoOhw_Support_Database::update_reply_trash( $parent, $id, $trash ) : YoOhw_Support_Database::update_topics_trash( [ $id ], $trash );
 				};
 				$assert( 1 === $move( true ), 'Move synthetic row to Trash.' );
-				$targets = YoOhw_Support_Database::trash_targets( $parent, $id, YoOhw_Support_Database::trash_cutoff() );
+				$targets = YoOhw_Support_Database::trash_targets( $parent, $id, 1 );
 				$stamp = $targets[0]['trashed_at'];
 				$claim = static function () use ( $parent, $id, $stamp, $policy ): int {
 					return YoOhw_Support_Database::claim_purge( $parent, $id, $stamp, $policy );

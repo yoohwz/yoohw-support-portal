@@ -400,7 +400,8 @@ def isolated_data_tools_contract() -> None:
     require_compact(
         function_body(route, "handle_purge"), "permanent deletion endpoint",
         "'POST' !==", "YoOhw_Support_Capabilities::MANAGE_TOPICS",
-        "check_admin_referer( self::nonce_action( $scope, $topic, $reply, $stamp ) )",
+        "check_admin_referer( self::nonce_action( $scope, $topic, $reply, $digest ) )",
+        "hash_equals( $digest, self::selection_digest( $targets ) )",
         "'1' !== $confirm", "isolated_tables_are_transactional()",
     )
     require(
