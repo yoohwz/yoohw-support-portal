@@ -62,6 +62,9 @@ try {
 			$assert( 13 === $xpath->query( '//time[@datetime][@data-yoohw-date]' )->length, "$template: topic and every reply, including collapsed history, have canonical browser dates." );
 			$assert( 1 === $xpath->query( '//*[@data-yoohw-timezone][@hidden]' )->length, "$template: one progressive timezone note." );
 			$assert( 12 === $xpath->query( '//article[contains(concat(" ", @class, " "), " yoohw-reply ")]' )->length, "$template: history remains chronological and complete before JS enhancement." );
+			if ( 'topic-single-isolated' === $template ) {
+				$assert( 1 === $xpath->query( '//article[@id="reply-12"]/div/header[@id="latest-reply"]' )->length && 1 === $xpath->query( '//a[@href="#latest-reply"]' )->length, 'Isolated latest reply targets the last visible reply and preserves its permalink.' );
+			}
 			$articles = $xpath->query( '//article[contains(concat(" ", @class, " "), " yoohw-reply ")]' );
 			foreach ( $articles as $index => $article ) {
 				$expected_author = $replies[ $index ]['author_id'];
